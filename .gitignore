@@ -38,3 +38,4 @@ venv/
 *.csv
 *.jsonl
 !experiments/*.json
+docs/

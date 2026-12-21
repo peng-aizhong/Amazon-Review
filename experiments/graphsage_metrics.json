@@ -1,0 +1,35 @@
+{
+  "disclaimer": "unsupervised embeddings + link-prediction AUC; similarity evidence only, no user cheating assertion (plan 7.3)",
+  "algorithm": "GraphSAGE-mean 2-layer, learnable node embeddings dim=32 + hidden=64, full-batch sparse, cosine scoring, cosine LR schedule, val-AUC model selection",
+  "nodes": 496265,
+  "users": 475101,
+  "undirected_edges": 494031,
+  "test_edge_auc": 0.7652,
+  "test_edge_auc_std": 0.0067,
+  "test_edge_auc_per_seed": {
+    "42": 0.7724,
+    "43": 0.7562,
+    "44": 0.7672
+  },
+  "val_auc": 0.7638,
+  "val_auc_per_seed": {
+    "42": 0.7714,
+    "43": 0.7543,
+    "44": 0.7657
+  },
+  "best_epoch": {
+    "42": 5,
+    "43": 10,
+    "44": 5
+  },
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "seed": 42,
+  "device": "cpu",
+  "epochs": 30,
+  "train_loss_final": 1.5225,
+  "note": "test edges removed from training adjacency (no leakage); val edges also excluded; test split uses the same rule as the original 0.4697 run (np.random.seed(42) permutation, 10%) and the same uniform negative sampling (default_rng(42), may rarely sample true edges — legacy protocol); CAVEAT: the original run computed edge count as pairs//2 and covered only the first half of CSV rows, this run uses all unique rows — old/new AUC are same-protocol comparisons, not identical test edges; model selected by val AUC"
+}

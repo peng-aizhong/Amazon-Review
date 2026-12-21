@@ -1,0 +1,46 @@
+import axios from 'axios'
+
+const http = axios.create({ baseURL: '/api', timeout: 300000 })
+
+async function get(url, params) {
+  const res = await http.get(url, { params })
+  const d = res.data
+  if (d && d.code !== undefined && d.code !== 0) throw new Error(d.message || `code ${d.code}`)
+  return d && d.data !== undefined ? d.data : d
+}
+async function post(url, body) {
+  const res = await http.post(url, body)
+  const d = res.data
+  if (d && d.code !== undefined && d.code !== 0) throw new Error(d.message || `code ${d.code}`)
+  return d && d.data !== undefined ? d.data : d
+}
+
+export default {
+  // 任务
+  runJob: (job) => post(`/jobs/run?job=${job}`),
+  jobStatus: () => get('/jobs/status'),
+  // 真实数据
+  overview: () => get('/data/overview'),
+  statsRating: () => get('/data/stats/rating'),
+  statsText: () => get('/data/stats/text'),
+  statsTextByRating: () => get('/data/stats/text-by-rating'),
+  statsTime: () => get('/data/stats/time'),
+  statsTopProducts: () => get('/data/stats/top-products'),
+  statsUserTail: () => get('/data/stats/user-tail'),
+  anomalyDist: () => get('/data/anomaly/dist'),
+  anomalyReasons: () => get('/data/anomaly/reasons'),
+  anomalyList: (level) => get('/data/anomaly/list', { level }),
+  dupSummary: () => get('/data/duplicate/summary'),
+  dupList: (method) => get('/data/duplicate/list', { method }),
+  usersAnomaly: () => get('/data/users/anomaly'),
+  usersLevel: () => get('/data/users/level-dist'),
+  graphOverview: () => get('/data/graph/overview'),
+  riskDist: () => get('/data/risk/dist'),
+  riskTop: () => get('/data/risk/top'),
+  riskList: (level) => get('/data/risk/list', { level }),
+  riskDetail: (asin) => get('/data/risk/detail', { asin }),
+  trendMetrics: () => get('/data/trend/metrics'),
+  trendSeries: (asin) => get('/data/trend/series', { asin }),
+  trendTopProducts: () => get('/data/trend/top-products'),
+  alerts: () => get('/data/alerts')
+}

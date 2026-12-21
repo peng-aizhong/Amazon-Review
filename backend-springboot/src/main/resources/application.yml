@@ -1,0 +1,11 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: amazon-reviews-spark
+
+logging:
+  level:
+    root: INFO
+    com.amazonreviews: INFO

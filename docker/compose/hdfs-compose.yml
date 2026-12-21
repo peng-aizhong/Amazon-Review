@@ -1,0 +1,46 @@
+﻿services:
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: hadoop-namenode
+    hostname: namenode
+    restart: unless-stopped
+    environment:
+      CLUSTER_NAME: amazon-reviews
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      HDFS_CONF_dfs_replication: "1"
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    volumes:
+      - D:/AmazonReviews/docker/hadoop/namenode:/hadoop/dfs/name
+    networks:
+      - bigdata-net
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: hadoop-datanode
+    hostname: datanode
+    restart: unless-stopped
+    environment:
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      HDFS_CONF_dfs_replication: "1"
+      # 宿主机无法路由到容器网段(172.18.0.0/16)，客户端只能走 localhost 已发布端口。
+      # DataNode 广告主机名设为 localhost，配合宿主机
+      # dfs.client.use.datanode.hostname=true 即可经 9866 发布端口读写数据；
+      # 容器内 Hive 客户端默认走容器 IP，不受影响。
+      HDFS_CONF_dfs_datanode_hostname: "localhost"
+      SERVICE_PRECONDITION: "namenode:9870"
+    ports:
+      - "9864:9864"
+      - "9866:9866"
+    volumes:
+      - D:/AmazonReviews/docker/hadoop/datanode:/hadoop/dfs/data
+    depends_on:
+      - namenode
+    networks:
+      - bigdata-net
+
+networks:
+  bigdata-net:
+    name: bigdata-net
+    driver: bridge

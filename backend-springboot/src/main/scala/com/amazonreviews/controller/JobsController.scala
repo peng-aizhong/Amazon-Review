@@ -1,0 +1,92 @@
+package com.amazonreviews.controller
+
+import java.util.concurrent.{ConcurrentHashMap, Executors, TimeUnit}
+import java.util.concurrent.atomic.AtomicInteger
+
+import com.amazonreviews.entity.ApiResponse
+import com.amazonreviews.spark._
+import com.amazonreviews.streaming.ReplayProducer
+import org.apache.spark.sql.SparkSession
+import org.springframework.web.bind.annotation._
+
+/**
+ * 实验作业调度 API：POST /api/jobs/run?job=xxx  异步执行，GET /api/jobs 查看状态。
+ */
+@RestController
+@RequestMapping(Array("/api/jobs"))
+class JobsController(spark: SparkSession) {
+
+  private val pool = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory {
+    private val n = new AtomicInteger(0)
+    override def newThread(r: Runnable): Thread = {
+      val t = new Thread(r, s"exp-job-${n.incrementAndGet()}")
+      t.setDaemon(true)
+      t
+    }
+  })
+
+  private val status = new ConcurrentHashMap[String, java.util.Map[String, String]]()
+
+  private val Jobs: Map[String, SparkSession => String] = Map(
+    "review_stats" -> ReviewStatsJob.run,
+    "anomaly" -> AnomalyDetectionJob.run,
+    "duplicate" -> DuplicateReviewJob.run,
+    "user_anomaly" -> UserAnomalyJob.run,
+    "louvain" -> GraphCommunityJob.run,
+    "risk" -> ProductRiskJob.run,
+    "trend" -> ProductTrendJob.run,
+    "replay" -> { s => ReplayProducer.run(s, 3000, 200000) }
+  )
+
+  @PostMapping(Array("/run"))
+  def runJob(@RequestParam(name = "job") job: String): String = {
+    val fn = Jobs.getOrElse(job, return ApiResponse.err(404,
+      s"unknown job=$job, allowed=${Jobs.keys.mkString(",")}"))
+    if (status.containsKey(job) && "RUNNING" == status.get(job).get("status")) {
+      return ApiResponse.err(409, s"job $job already running")
+    }
+    status.put(job, new java.util.HashMap[String, String](
+      java.util.Map.of("status", "RUNNING", "progress", "started", "result", "")))
+    pool.submit(new Runnable {
+      override def run(): Unit = {
+        val st = status.get(job)
+        try {
+          st.put("progress", "running")
+          val r = fn(spark)
+          st.put("status", "SUCCESS")
+          st.put("result", r)
+          st.put("progress", "done")
+        } catch {
+          case e: Throwable =>
+            st.put("status", "FAILED")
+            st.put("result", Option(e.getMessage).getOrElse(e.toString))
+            st.put("progress", "failed")
+        }
+      }
+    })
+    ApiResponse.ok(ApiResponse.obj(("job", ApiResponse.str(job)), ("status", "\"RUNNING\"")))
+  }
+
+  @GetMapping(Array("/status"))
+  def statusAll(): String = {
+    val items = Jobs.keys.toSeq.sorted.map { j =>
+      val m = status.get(j)
+      val st = if (m == null) "IDLE" else m.get("status")
+      val res = if (m == null) "" else Option(m.get("result")).getOrElse("")
+      s"""{"job":"$j","status":"$st","result":${ApiResponse.str(res)}}"""
+    }
+    ApiResponse.ok("[" + items.mkString(",") + "]")
+  }
+
+  @GetMapping(Array("/status/{job}"))
+  def statusOne(@PathVariable job: String): String = {
+    val m = status.get(job)
+    if (m == null) ApiResponse.ok(ApiResponse.obj(
+      ("job", ApiResponse.str(job)), ("status", "\"IDLE\"")))
+    else ApiResponse.ok(ApiResponse.obj(
+      ("job", ApiResponse.str(job)),
+      ("status", ApiResponse.str(m.get("status"))),
+      ("progress", ApiResponse.str(Option(m.get("progress")).getOrElse(""))),
+      ("result", ApiResponse.str(Option(m.get("result")).getOrElse("")))))
+  }
+}

@@ -1,0 +1,40 @@
+# ===== 大文件 / 数据（不上传） =====
+data/
+executable/
+logs/
+docker/hadoop/
+*.jar
+!docker/hive/lib/*.jar
+
+# ===== 构建产物 =====
+target/
+dist/
+node_modules/
+.vite/
+*.class
+*.log
+
+# ===== 系统 / 编辑器 =====
+.DS_Store
+Thumbs.db
+~$*
+*.tmp
+*.swp
+.idea/
+.vscode/
+*.iml
+
+# ===== WorkBuddy =====
+.workbuddy/
+
+# ===== Python =====
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ===== 可能的大模型/数据文件 =====
+*.parquet
+*.csv
+*.jsonl
+!experiments/*.json

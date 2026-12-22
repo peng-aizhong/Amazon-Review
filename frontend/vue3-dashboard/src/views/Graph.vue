@@ -1,11 +1,6 @@
 <template>
   <div>
     <h2>用户—商品关系图</h2>
-    <p class="hint">
-      把「用户—商品」评论关系连成二部图，用 <strong>Louvain</strong> 找连接紧密的节点群。
-      社区可以是纯用户、纯商品，或用户+商品混合。
-    </p>
-
     <div v-if="loading" class="panel loading-box">
       <div class="loading-text">正在加载图分析数据（首次约 10~20 秒，之后走缓存）…</div>
       <div class="loading-bar"><span></span></div>
@@ -34,19 +29,16 @@
         <li>41,958 个社区里 <strong>99.6%</strong> 是纯用户或纯商品，真正「用户围着商品」的混合社区只有 <strong>4</strong> 个</li>
         <li>纯商品社区 21,088 个 / 商品 21,160 个 → <strong>几乎每个商品独占一个社区</strong>，说明商品之间缺少「共同评论者」桥梁</li>
       </ul>
-      <p class="dim">这不是代码 bug，而是稀疏二部图上的正常退化现象。结论：直接对二部图跑 Louvain 收获有限，需要改造图结构（见文末改进方案）。</p>
     </div>
 
     <div class="row">
       <div class="panel">
         <h3>用户度分布（评论过几个商品）</h3>
         <div ref="userDegRef" class="chart"></div>
-        <p class="dim">96.5% 用户度=1，长尾极短</p>
       </div>
       <div class="panel">
         <h3>商品度分布（被几个人评论）</h3>
         <div ref="prodDegRef" class="chart"></div>
-        <p class="dim">商品侧相对更连通，但仍有 1/3 商品只有 1 条边</p>
       </div>
     </div>
 
@@ -54,12 +46,10 @@
       <div class="panel">
         <h3>社区构成</h3>
         <div ref="typeRef" class="chart"></div>
-        <p class="dim">纯用户 / 纯商品 / 混合三类社区数量</p>
       </div>
       <div class="panel">
         <h3>社区规模分布</h3>
         <div ref="sizeRef" class="chart"></div>
-        <p class="dim">63 个千人级大社区，3.6 万个不足 10 人的碎片</p>
       </div>
     </div>
 
@@ -69,11 +59,9 @@
       <div class="row">
         <div>
           <div ref="riskDegRef" class="chart-sm"></div>
-          <p class="dim">评论 2-3 次的用户平均风险分最高（0.455），比只评 1 次的（0.217）高一倍</p>
         </div>
         <div>
           <div ref="highRiskRef" class="chart-sm"></div>
-          <p class="dim">高风险用户平均度 1.76 vs 正常用户 1.02，说明异常账号更倾向「多点撒网」</p>
         </div>
       </div>
     </div>
@@ -81,7 +69,6 @@
     <!-- 混合社区 -->
     <div class="panel">
       <h3>用户+商品混合社区（全部 {{ mixedComms.length }} 个）</h3>
-      <p class="dim">仅有的「用户围着商品」结构，可对照是否为可疑抱团</p>
       <table>
         <thead><tr>
           <th>社区</th><th>用户数</th><th>商品数</th><th>商品均分</th><th>低评分比例</th><th>解读</th>
@@ -110,7 +97,7 @@
         </table>
       </div>
       <div v-if="commRisk.length" style="margin-top:10px">
-        <h3>含高风险用户最多的社区</h3>
+        <h3>含中高风险用户最多的社区</h3>
         <table>
           <thead><tr><th>社区</th><th>用户数</th><th>高风险用户数</th><th>风险占比</th></tr></thead>
           <tbody>
@@ -140,19 +127,8 @@
           </tr>
         </tbody>
       </table>
-      <p class="dim">最大社区全是「纯用户、0 商品」：这些用户彼此没有商品交集能拉到同一社区，是稀疏图 + Louvain 的典型退化结果。</p>
     </div>
 
-    <!-- 改进方案 -->
-    <div class="panel">
-      <h3>改进方案（作业结论 / 下一步）</h3>
-      <ol class="plan">
-        <li><strong>二部图投影</strong>：商品—商品连边（共同评论者 ≥2 连边），把「用户桥梁」压成商品间的边，再跑社区发现</li>
-        <li><strong>加相似度边</strong>：SimHash / MinHash 相似评论的用户之间加边，让刷评团伙更容易抱团</li>
-        <li><strong>提高分辨率</strong>：Louvain 改多层/调 resolution，或换 Label Propagation 适配稀疏图</li>
-        <li><strong>聚焦高风险子图</strong>：只取异常用户 + 其评论商品导出子图，社区数会少而清晰</li>
-      </ol>
-    </div>
     </div>
   </div>
 </template>
@@ -319,8 +295,6 @@ onMounted(reload)
 }
 .finding ul { margin: 8px 0 8px 18px; }
 .finding li { margin: 4px 0; }
-.plan { margin: 6px 0 6px 20px; }
-.plan li { margin: 5px 0; }
 .high-text { color: #b91c1c; font-weight: 650; }
 .loading-box { text-align: center; padding: 28px 16px; }
 .loading-text { color: var(--text-2); margin-bottom: 12px; }

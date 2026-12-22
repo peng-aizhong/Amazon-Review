@@ -1,7 +1,6 @@
 <template>
   <div>
     <h2>商品风险评估</h2>
-    <p class="hint">六维加权风险代理评分 · 名称来自商品库 · 不代表真实故障概率</p>
     <div class="row">
       <div class="panel"><h3>风险等级分布</h3><div ref="pieRef" class="chart"></div></div>
       <div class="panel"><h3>风险 Top10 商品</h3><div ref="barRef" class="chart2"></div></div>
@@ -16,6 +15,7 @@
       <table>
         <thead><tr>
           <th>商品名称</th><th>风险分</th><th>等级</th><th>评论数</th><th>均分</th><th>异常比例</th><th>重复比例</th><th>原因</th>
+          <th>解释</th>
         </tr></thead>
         <tbody>
           <tr v-for="(r, i) in items" :key="i">
@@ -27,9 +27,52 @@
             <td>{{ fmt(r.anomaly_ratio) }}</td>
             <td>{{ fmt(r.duplicate_ratio) }}</td>
             <td class="dim">{{ reasonText(r.risk_reason) }}</td>
+            <td><button class="btn-primary" :disabled="explaining" @click="startExplain(r)">AI 解释</button></td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="panel" ref="aiPanelRef" v-if="selectedProduct">
+      <h3>
+        RAG 风险解释 · {{ selectedProduct.product_title || selectedProduct.parent_asin }}
+        <span class="tag" :class="aiResult?.mode === 'external_llm' ? 'low' : 'medium'">
+          {{ aiResult ? (aiResult.mode === 'external_llm' ? '外部大模型' : '证据摘要降级') : '等待生成' }}
+        </span>
+      </h3>
+      <div class="loading-line" v-if="explaining">正在结合风险指标和原始评论生成解释，请稍候…</div>
+      <p class="err" v-if="explainError">{{ explainError }}</p>
+
+      <template v-if="aiResult">
+        <h4>模型回答</h4>
+        <div class="answer">{{ aiResult.answer }}</div>
+        <h4>目标字段来源</h4>
+        <table>
+          <thead><tr><th>指标</th><th>当前值</th><th>目标字段</th></tr></thead>
+          <tbody>
+            <tr v-for="f in aiResult.field_sources" :key="f.id">
+              <td>{{ f.label }}</td>
+              <td>{{ f.value }}</td>
+              <td class="mono dim">{{ f.source }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h4>原始评论证据</h4>
+        <table>
+          <thead><tr><th>星级</th><th>日期</th><th>helpful</th><th>验证购买</th><th>标题</th><th>评论正文</th></tr></thead>
+          <tbody>
+            <tr v-for="r in aiResult.review_sources" :key="r.id">
+              <td>{{ r.rating }}</td>
+              <td>{{ r.review_date }}</td>
+              <td>{{ r.helpful_vote }}</td>
+              <td>{{ r.verified_purchase }}</td>
+              <td>{{ r.title }}</td>
+              <td class="evidence-text">{{ r.value }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
     </div>
   </div>
 </template>
@@ -42,10 +85,33 @@ import { riskText, reasonText } from '../labels.js'
 
 const items = ref([]); const level = ref('')
 const pieRef = ref(null); const barRef = ref(null)
+const aiPanelRef = ref(null)
+const selectedProduct = ref(null)
+const aiResult = ref(null)
+const explaining = ref(false)
+const explainError = ref('')
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const arr = (d) => Array.isArray(d) ? d : []
 
 async function load() { items.value = arr(await api.riskList(level.value)) }
+
+async function startExplain(row) {
+  selectedProduct.value = row
+  aiResult.value = null
+  explainError.value = ''
+  explaining.value = true
+  await nextTick()
+  if (aiPanelRef.value) aiPanelRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  try {
+    aiResult.value = await api.explainProductRisk({
+      asin: row.parent_asin
+    })
+  } catch (e) {
+    explainError.value = e.message || String(e)
+  } finally {
+    explaining.value = false
+  }
+}
 
 function short(t) { return t && t.length > 22 ? t.slice(0, 22) + '…' : (t || '') }
 
@@ -99,4 +165,10 @@ onMounted(async () => {
 .chart { height: 280px; }
 .chart2 { height: 300px; }
 .pname { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; font-weight: 550; }
+.loading-line { margin: 12px 0; padding: 10px 12px; border-radius: 9px; background: rgba(79,93,240,.08); color: var(--brand); }
+.answer { white-space: pre-wrap; line-height: 1.75; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+.cite { color: var(--brand); font-weight: 700; font-family: var(--mono); }
+.evidence-text { max-width: 620px; white-space: normal; line-height: 1.5; }
+h4 { margin: 18px 0 8px; color: var(--text-2); }
+.err { color: #b91c1c; }
 </style>

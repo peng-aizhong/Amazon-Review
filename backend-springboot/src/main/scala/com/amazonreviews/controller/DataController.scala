@@ -21,11 +21,15 @@ class DataController(hive: HiveService, collect: CollectService) {
     val embRows = hive.countOf("SELECT COUNT(*) cnt FROM user_graph_embeddings").getOrElse("0")
     val edgeRows = hive.countOf("SELECT COUNT(*) cnt FROM user_product_edges").getOrElse("0")
     val graphsage = readExpJson("graphsage_metrics.json")
-    ApiResponse.obj(
-      ("graphsage", graphsage),
-      ("live", ApiResponse.obj(
-        ("embedding_rows", ApiResponse.str(embRows)),
-        ("edge_rows", ApiResponse.str(edgeRows)))))
+    ApiResponse.ok(
+      ApiResponse.obj(
+        ("graphsage", graphsage),
+        ("live", ApiResponse.obj(
+          ("embedding_rows", ApiResponse.str(embRows)),
+          ("edge_rows", ApiResponse.str(edgeRows))
+        ))
+      )
+    )
   }
 
   /** 商品名称搜索 */
@@ -52,7 +56,8 @@ class DataController(hive: HiveService, collect: CollectService) {
   }
 
   private def readExpJson(name: String): String = {
-    val p = s"D:\\AmazonReviews\\experiments\\$name"
+    val base = sys.env.getOrElse("AMAZON_EXPERIMENTS_DIR", "/app/experiments")
+    val p = s"$base/$name"
     try {
       val src = scala.io.Source.fromFile(p, "UTF-8")
       try src.mkString finally src.close()

@@ -1,0 +1,79 @@
+{
+  "experiment": "spark_mllib_product_kmeans_clustering",
+  "input_scope": {
+    "minimum_reviews_per_product": 10,
+    "products": 5457,
+    "features": 9,
+    "feature_names": [
+      "log_review_count",
+      "avg_rating",
+      "rating_variance",
+      "low_rating_ratio",
+      "high_rating_ratio",
+      "verified_purchase_ratio",
+      "helpful_positive_rate",
+      "log_avg_text_length",
+      "daily_concentration"
+    ]
+  },
+  "k_selection": [
+    {"k": 3, "silhouette": 0.4120447291026078, "training_cost": 30746.556020636606, "iterations": 35},
+    {"k": 4, "silhouette": 0.3355106956279098, "training_cost": 26589.43374851701, "iterations": 30},
+    {"k": 5, "silhouette": 0.32794830185628426, "training_cost": 23959.588616927722, "iterations": 50},
+    {"k": 6, "silhouette": 0.3352612104549507, "training_cost": 21831.956938906606, "iterations": 28},
+    {"k": 7, "silhouette": 0.30766736563124497, "training_cost": 20466.39548282602, "iterations": 50}
+  ],
+  "selected_k": 3,
+  "selected_seed": 42,
+  "selected_silhouette": 0.4120447291026078,
+  "seed_stability": [
+    {"seed": 42, "silhouette": 0.4120447291026078, "training_cost": 30746.556020636606},
+    {"seed": 43, "silhouette": 0.407319471371527, "training_cost": 30745.890350645695},
+    {"seed": 44, "silhouette": 0.2798673982660641, "training_cost": 31034.85343803381}
+  ],
+  "clusters": [
+    {
+      "cluster_id": 0,
+      "cluster_label": "高口碑稳定群",
+      "product_count": 2863,
+      "avg_review_count": 102.405,
+      "avg_rating": 4.4101,
+      "avg_rating_variance": 1.2211,
+      "avg_low_rating_ratio": 0.0956,
+      "avg_high_rating_ratio": 0.8492,
+      "avg_verified_purchase_ratio": 0.9587,
+      "avg_helpful_positive_rate": 0.2165,
+      "avg_text_length": 186.53,
+      "avg_daily_concentration": 0.06
+    },
+    {
+      "cluster_id": 1,
+      "cluster_label": "长文本高互动群",
+      "product_count": 838,
+      "avg_review_count": 36.185,
+      "avg_rating": 4.1686,
+      "avg_rating_variance": 1.4375,
+      "avg_low_rating_ratio": 0.1319,
+      "avg_high_rating_ratio": 0.7875,
+      "avg_verified_purchase_ratio": 0.6251,
+      "avg_helpful_positive_rate": 0.4746,
+      "avg_text_length": 599.62,
+      "avg_daily_concentration": 0.0915
+    },
+    {
+      "cluster_id": 2,
+      "cluster_label": "高负面反馈群",
+      "product_count": 1756,
+      "avg_review_count": 76.74,
+      "avg_rating": 3.3332,
+      "avg_rating_variance": 2.611,
+      "avg_low_rating_ratio": 0.3633,
+      "avg_high_rating_ratio": 0.5434,
+      "avg_verified_purchase_ratio": 0.9182,
+      "avg_helpful_positive_rate": 0.3123,
+      "avg_text_length": 249.78,
+      "avg_daily_concentration": 0.0689
+    }
+  ],
+  "caveat": "Seed 44 reaches a weaker local optimum, so clustering stability should be discussed in the report; the selected model is seed 42 with the best silhouette among the tested seeds."
+}

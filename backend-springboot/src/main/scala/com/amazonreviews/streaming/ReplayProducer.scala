@@ -18,7 +18,8 @@ import org.apache.spark.sql.SparkSession
 object ReplayProducer {
 
   val Topic: String = "amazon-reviews-replay"
-  val Bootstrap: String = "localhost:9092"
+  val Bootstrap: String =
+    sys.env.getOrElse("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
   def run(spark: SparkSession, ratePerSec: Int = 2000, maxMessages: Int = 500000): String = {
     require(ratePerSec > 0, "ratePerSec must be > 0")

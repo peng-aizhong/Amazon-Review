@@ -98,41 +98,42 @@ object DuplicateReviewJob {
         lit(1.0).as("similarity"), lit("sha1").as("similarity_method"))
       .limit(20000)
 
-    // ---------- 算法二：SimHash 近重复（同商品内窗口比较，控制规模） ----------
-    // 相似度 = 1 - 汉明距离/64（位越接近越相似）
+    // ---------- 算法二：SimHash 分段 LSH 候选 + 汉明距离 ----------
     val simUdf = udf((s: String) => simhash(s))
     val hamSimUdf = udf((a: Long, b: Long) => 1.0 - hamming(a, b).toDouble / 64.0)
+    val bandUdf = udf((h: Long) => Seq(
+      (h & 0xffffL).toString, ((h >> 16) & 0xffffL).toString,
+      ((h >> 32) & 0xffffL).toString, ((h >> 48) & 0xffffL).toString))
     val withSim = base
       .filter(col("text_length") >= 30)
       .withColumn("simhash", simUdf(col("text")))
-      .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("simhash"))
+      .withColumn("bands", bandUdf(col("simhash")))
+      .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("simhash"), col("bands"))
       .limit(80000)
+      .cache()
 
-    // 同商品窗口内相邻 5 条都比一遍，扩大候选
-    val wS = org.apache.spark.sql.expressions.Window
-      .partitionBy(col("parent_asin")).orderBy(col("timestamp"))
-    var candidates = withSim
-    (1 to 5).foreach { k =>
-      val c = withSim
-        .withColumn("prev_id", lag(col("review_id"), k).over(wS))
-        .withColumn("prev_user", lag(col("user_id"), k).over(wS))
-        .withColumn("prev_asin", lag(col("parent_asin"), k).over(wS))
-        .withColumn("prev_ts", lag(col("timestamp"), k).over(wS))
-        .withColumn("prev_sh", lag(col("simhash"), k).over(wS))
-        .withColumn("prev_text", lag(col("text"), k).over(wS))
-        .filter(col("prev_id").isNotNull && col("review_id") > col("prev_id"))
-        .withColumn("sim", hamSimUdf(col("simhash"), col("prev_sh")))
-        .filter(col("sim") >= 0.80) // 至少 80% 位相同才算近重复
-        .select(
-          col("prev_id").as("review_id_1"), col("review_id").as("review_id_2"),
-          col("prev_user").as("user_id_1"), col("user_id").as("user_id_2"),
-          col("prev_asin").as("parent_asin_1"), col("parent_asin").as("parent_asin_2"),
-          col("prev_ts").as("timestamp_1"), col("timestamp").as("timestamp_2"),
-          col("prev_text").as("text_1"), col("text").as("text_2"),
-          col("sim").as("similarity"), lit("simhash").as("similarity_method"))
-      candidates = if (k == 1) c else candidates.union(c)
-    }
-    val simPairs = candidates.distinct().limit(20000)
+    // 4×16bit 分段：同 band 的评论对进入候选（覆盖非时间相邻）
+    val bandPairs = withSim
+      .select(col("review_id").as("id1"), col("user_id").as("u1"), col("parent_asin").as("p1"),
+        col("timestamp").as("t1"), col("text").as("x1"), col("simhash").as("h1"), col("bands"))
+      .withColumn("band", explode(col("bands")))
+      .as("a")
+      .join(withSim.select(col("review_id").as("id2"), col("user_id").as("u2"), col("parent_asin").as("p2"),
+        col("timestamp").as("t2"), col("text").as("x2"), col("simhash").as("h2"), col("bands").as("bands2"))
+        .withColumn("band", explode(col("bands2"))).as("b"),
+        Seq("band"))
+      .filter(col("id1") < col("id2"))
+      .filter(col("p1") === col("p2"))
+      .withColumn("sim", hamSimUdf(col("h1"), col("h2")))
+      .filter(col("sim") >= 0.80)
+      .select(
+        col("id1").as("review_id_1"), col("id2").as("review_id_2"),
+        col("u1").as("user_id_1"), col("u2").as("user_id_2"),
+        col("p1").as("parent_asin_1"), col("p2").as("parent_asin_2"),
+        col("t1").as("timestamp_1"), col("t2").as("timestamp_2"),
+        col("x1").as("text_1"), col("x2").as("text_2"),
+        col("sim").as("similarity"), lit("simhash").as("similarity_method"))
+    val simPairs = bandPairs.distinct().limit(20000)
 
     // ---------- 算法三：MinHash 近重复 ----------
     // 思路：MinHash 签名只负责「找候选」，最终相似度用真实词袋 Jaccard 计算，
@@ -160,10 +161,9 @@ object DuplicateReviewJob {
       if (sa.isEmpty || sb.isEmpty) 0.0
       else sa.intersect(sb).size.toDouble / sa.union(sb).size
     }
-    // 签名位置一致比例（仅作候选过滤，不作为展示分数）
-    val sigMatchUdf = udf { (a: Seq[Int], b: Seq[Int]) =>
-      if (a == null || b == null || a.isEmpty || b.isEmpty) 0.0
-      else a.zip(b).count { case (x, y) => x == y }.toDouble / a.length
+    // 16 维签名拆 4 band × 4 哈希，同 band 进桶做 LSH 候选
+    val bandsUdf = udf { (sig: Seq[Int]) =>
+      (0 until 4).map(b => sig.slice(b * 4, b * 4 + 4).mkString("-"))
     }
 
     val mhBase = base
@@ -172,37 +172,27 @@ object DuplicateReviewJob {
       .limit(60000)
       .withColumn("tokens", tokensUdf(col("text")))
       .withColumn("sig", minhashUdf(col("tokens")))
-      .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("sig"))
+      .withColumn("bands", bandsUdf(col("sig")))
+      .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("bands"))
+      .cache()
 
-    // 同商品内相邻 10 条比较，扩大候选
-    val wM = org.apache.spark.sql.expressions.Window
-      .partitionBy(col("parent_asin")).orderBy(col("timestamp"))
-    var mhCandidates = mhBase.limit(0)
-    (1 to 10).foreach { k =>
-      val c = mhBase
-        .withColumn("prev_id", lag(col("review_id"), k).over(wM))
-        .withColumn("prev_user", lag(col("user_id"), k).over(wM))
-        .withColumn("prev_asin", lag(col("parent_asin"), k).over(wM))
-        .withColumn("prev_ts", lag(col("timestamp"), k).over(wM))
-        .withColumn("prev_sig", lag(col("sig"), k).over(wM))
-        .withColumn("prev_text", lag(col("text"), k).over(wM))
-        .filter(col("prev_id").isNotNull && col("review_id") > col("prev_id"))
-        .withColumn("sig_match", sigMatchUdf(col("sig"), col("prev_sig")))
-        // 候选：签名弱一致即可（MinHash 粗筛）
-        .filter(col("sig_match") >= 0.3)
-        .withColumn("sim", jaccardTokensUdf(col("text"), col("prev_text")))
-        // 最终分数：真实词袋 Jaccard ≥ 0.50
-        .filter(col("sim") >= 0.50)
-        .select(
-          col("prev_id").as("review_id_1"), col("review_id").as("review_id_2"),
-          col("prev_user").as("user_id_1"), col("user_id").as("user_id_2"),
-          col("prev_asin").as("parent_asin_1"), col("parent_asin").as("parent_asin_2"),
-          col("prev_ts").as("timestamp_1"), col("timestamp").as("timestamp_2"),
-          col("prev_text").as("text_1"), col("text").as("text_2"),
-          col("sim").as("similarity"), lit("minhash").as("similarity_method"))
-      mhCandidates = if (k == 1) c else mhCandidates.union(c)
-    }
-    val lshPairs = mhCandidates.distinct().limit(50000)
+    val lshPairs = mhBase.select(col("review_id").as("id1"), col("user_id").as("u1"),
+        col("parent_asin").as("p1"), col("timestamp").as("t1"), col("text").as("x1"), col("bands"))
+      .withColumn("band", explode(col("bands")))
+      .join(mhBase.select(col("review_id").as("id2"), col("user_id").as("u2"),
+        col("parent_asin").as("p2"), col("timestamp").as("t2"), col("text").as("x2"),
+        col("bands").as("bands2")).withColumn("band", explode(col("bands2"))), Seq("band"))
+      .filter(col("id1") < col("id2") && col("p1") === col("p2"))
+      .withColumn("sim", jaccardTokensUdf(col("x1"), col("x2")))
+      .filter(col("sim") >= 0.55)
+      .select(
+        col("id1").as("review_id_1"), col("id2").as("review_id_2"),
+        col("u1").as("user_id_1"), col("u2").as("user_id_2"),
+        col("p1").as("parent_asin_1"), col("p2").as("parent_asin_2"),
+        col("t1").as("timestamp_1"), col("t2").as("timestamp_2"),
+        col("x1").as("text_1"), col("x2").as("text_2"),
+        col("sim").as("similarity"), lit("minhash").as("similarity_method"))
+      .distinct().limit(50000)
 
     // 合并三路 pairs（过滤自配对）
     val allPairs = exactPairs.union(simPairs).union(lshPairs)

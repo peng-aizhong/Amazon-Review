@@ -122,7 +122,7 @@
         <div class="notes">
           <div class="note"><span class="dot"></span>分数只表示行为相似度，<b>不能当作刷评判定</b></div>
           <div class="note"><span class="dot"></span>与早期数字不能直接对比（训练数据量不同）</div>
-          <div class="note"><span class="dot"></span>反例抽样约 5% 实为真实关系，影响很小</div>
+          <div class="note"><span class="dot"></span>负样本 = 用户 × 非真实商品边（二部图约束，已排除全部已知真实边）</div>
         </div>
       </div>
     </template>

@@ -61,22 +61,18 @@ object GraphCommunityJob {
         val neighMap = neighOpt.getOrElse(Map.empty[Long, Double])
         val wOwn = neighMap.getOrElse(ownComm, 0.0)
         val sA = commB.value.getOrElse(ownComm, 0.0) - k
-        // 先按「连接权重最大」的邻居社区作为候选（稳定、避免全体并入一个社区）
-        var cand = ownComm
-        var candW = -1.0
-        neighMap.foreach { case (c, w) =>
-          if (w > candW || (w == candW && c < cand)) {
-            candW = w
-            cand = c
-          }
-        }
+        // 评估所有邻居社区的 ΔQ，取最大正增益（不是只看连接权重）
         var bestComm = ownComm
-        if (cand != ownComm) {
-          val wB = neighMap.getOrElse(cand, 0.0)
-          val sB = commB.value.getOrElse(cand, 0.0)
-          // 标准 Louvain 增益：ΔQ = (k_i→B - k_i→A)/m - k_i(Σ_B - Σ_A)/(2m²)
-          val gain = (wB - wOwn) / m - k * (sB - sA) / (2.0 * m * m)
-          if (gain > 0) bestComm = cand
+        var bestGain = 0.0
+        neighMap.foreach { case (nComm, wB) =>
+          if (nComm != ownComm) {
+            val sB = commB.value.getOrElse(nComm, 0.0)
+            val gain = (wB - wOwn) / m - k * (sB - sA) / (2.0 * m * m)
+            if (gain > bestGain) {
+              bestGain = gain
+              bestComm = nComm
+            }
+          }
         }
         (id, bestComm)
       }

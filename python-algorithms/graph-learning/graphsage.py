@@ -111,12 +111,13 @@ def split_edges(n_edges: int, val_ratio: float = 0.1):
 
 
 def sample_neg_dst(src: np.ndarray, n_users: int, n_nodes: int, rng,
-                   known: set, max_try: int = 8) -> np.ndarray:
-    """二部图负采样：目标必须是商品节点，且不与 src 构成已知真实边。"""
+                   known: set, max_try: int = 16) -> np.ndarray:
+    """二部图负采样：目标必须是商品节点，且不与 src 构成任何已知真实边。"""
     neg = rng.integers(n_users, n_nodes, size=len(src))
     for _ in range(max_try):
-        bad = np.array([((int(s), int(d)) in known) or (int(s), int(d)) in known
-                        for s, d in zip(src, neg)], dtype=bool)
+        bad = np.fromiter(
+            ((int(s), int(d)) in known) for s, d in zip(src, neg),
+            dtype=bool, count=len(src))
         if not bad.any():
             break
         neg[bad] = rng.integers(n_users, n_nodes, size=int(bad.sum()))
@@ -182,10 +183,10 @@ def run_seed(seed: int, node_ids_np: np.ndarray, train_adj, train_deg_t,
         h = model(dev_ids, adj, deg)
         h = torch.nn.functional.normalize(h, dim=1)  # cosine 打分，防 logit 爆炸 NaN
         pos_score = (h[tr_s_t] * h[tr_d_t]).sum(dim=1)
-        # 负采样：目标取商品节点 [n_users, n)，并避开训练真实边
+        # 负采样：目标取商品节点 [n_users, n)，并避开**全部**已知真实边（含 val/test）
         neg_np = sample_neg_dst(
             tr_s_t.detach().cpu().numpy(), n_users, n,
-            np.random.default_rng(seed + ep), known_train)
+            np.random.default_rng(seed + ep), known_all)
         neg_d = torch.as_tensor(neg_np, dtype=torch.long, device=device)
         neg_score = (h[tr_s_t] * h[neg_d]).sum(dim=1)
         loss = bce(pos_score, torch.ones_like(pos_score)) + \
@@ -239,8 +240,6 @@ def main() -> int:
     ap.add_argument("--val-every", type=int, default=VAL_EVERY)
     ap.add_argument("--seeds", default=SEEDS,
                     help="逗号分隔的训练种子列表，如 42,43,44；测试集固定不随种子变")
-    ap.add_argument("--neg-ratio", type=int, default=NEG_RATIO,
-                    help="保留的兼容参数（历史实现未实际使用）")
     args = ap.parse_args()
 
     random.seed(42)

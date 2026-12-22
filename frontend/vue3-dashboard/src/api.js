@@ -42,5 +42,7 @@ export default {
   trendMetrics: () => get('/data/trend/metrics'),
   trendSeries: (asin) => get('/data/trend/series', { asin }),
   trendTopProducts: () => get('/data/trend/top-products'),
-  alerts: () => get('/data/alerts')
+  alerts: () => get('/data/alerts'),
+  // GraphSAGE 实验指标
+  experiments: () => get('/experiments')
 }

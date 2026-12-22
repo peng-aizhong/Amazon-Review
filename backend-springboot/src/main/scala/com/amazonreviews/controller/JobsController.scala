@@ -43,14 +43,19 @@ class JobsController(spark: SparkSession) {
   def runJob(@RequestParam(name = "job") job: String): String = {
     val fn = Jobs.getOrElse(job, return ApiResponse.err(404,
       s"unknown job=$job, allowed=${Jobs.keys.mkString(",")}"))
-    // 原子占用任务槽，避免并发重复提交同一实验
+    // compute 原子转换：QUEUED 占坑，完成后才能再次提交
     val placeholder = new java.util.HashMap[String, String](
       java.util.Map.of("status", "QUEUED", "progress", "queued", "result", ""))
-    val prev = status.putIfAbsent(job, placeholder)
-    if (prev != null && (prev.get("status") == "RUNNING" || prev.get("status") == "QUEUED")) {
-      return ApiResponse.err(409, s"job $job already ${prev.get("status")}")
+    val rejected = new java.util.concurrent.atomic.AtomicReference[String]()
+    status.compute(job, (_: String, old: java.util.Map[String, String]) => {
+      if (old != null && (old.get("status") == "RUNNING" || old.get("status") == "QUEUED")) {
+        rejected.set(old.get("status"))
+        old // 不替换
+      } else placeholder
+    })
+    if (rejected.get() != null) {
+      return ApiResponse.err(409, s"job $job already ${rejected.get()}")
     }
-    if (prev != null) status.put(job, placeholder)
     pool.submit(new Runnable {
       override def run(): Unit = {
         val st = status.get(job)

@@ -359,18 +359,26 @@ class AnalysisController(hive: HiveService) {
   // ---------- 实验七 趋势 ----------
   @GetMapping(Array("/trend/metrics"))
   def trendMetrics(): String = {
-    val m = q("SELECT mae_linear, rmse_linear, mape_linear, mae_rf, rmse_rf, mape_rf FROM product_trend_predictions LIMIT 1")
+    // 指标只写在未来预测行上；历史明细行为 NULL，不能 LIMIT 1 误读
+    val m = q("""SELECT mae_linear, rmse_linear, mape_linear, mae_rf, rmse_rf, mape_rf
+      |FROM product_trend_predictions
+      |WHERE prediction_type = 'future_forecast'
+      |  AND mae_linear IS NOT NULL LIMIT 1""".stripMargin)
     ApiResponse.ok(m.headOption.map(rowJson).getOrElse("{}"))
   }
 
   @GetMapping(Array("/trend/series"))
   def trendSeries(@RequestParam("asin") asin: String): String = {
     val id = asin.replace("'", "")
+    // 历史测试 + 未来预测都要返回；未来行 priority 靠后但不能被 LIMIT 截断
     ok(q(
       s"""SELECT t.target_month, t.actual_review_count, t.predicted_linear, t.predicted_random_forest,
+         |  t.prediction_type,
          |  COALESCE(p.title, t.parent_asin) product_title
          |FROM product_trend_predictions t LEFT JOIN products p ON t.parent_asin=p.parent_asin
-         |WHERE t.parent_asin='$id' ORDER BY t.target_month LIMIT 36""".stripMargin))
+         |WHERE t.parent_asin='$id'
+         |ORDER BY (CASE WHEN t.prediction_type='future_forecast' THEN 1 ELSE 0 END), t.target_month
+         |LIMIT 48""".stripMargin))
   }
 
   @GetMapping(Array("/trend/top-products"))

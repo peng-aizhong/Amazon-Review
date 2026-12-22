@@ -47,7 +47,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import api from '../api.js'
 import { alertTypeText, alertLvText, alertDesc } from '../labels.js'
@@ -59,7 +59,10 @@ const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(
 const arr = (d) => Array.isArray(d) ? d : []
 
 async function load() {
+  loading.value = true
+  try {
   alerts.value = arr(await api.alerts())
+  lastRefresh.value = new Date().toLocaleTimeString()
   const dist = {}
   alerts.value.forEach(a => { dist[a.alert_type] = (dist[a.alert_type] || 0) + 1 })
   await nextTick()
@@ -75,6 +78,8 @@ async function load() {
       }]
     })
   }
+  } catch (e) { /* 失败保留上次数据 */ }
+  loading.value = false
 }
 
 async function runReplay() {
@@ -86,7 +91,15 @@ async function runReplay() {
   } catch (e) { msg.value = e.message }
 }
 
-onMounted(load)
+const timer = ref(null)
+const lastRefresh = ref('')
+const loading = ref(false)
+
+onMounted(() => {
+  load()
+  timer.value = setInterval(() => { if (!loading.value) load() }, 2000)
+})
+onBeforeUnmount(() => { if (timer.value) clearInterval(timer.value) })
 </script>
 
 <style scoped>

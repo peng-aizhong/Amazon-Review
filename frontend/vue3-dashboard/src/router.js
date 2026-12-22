@@ -5,6 +5,7 @@ import Anomaly from './views/Anomaly.vue'
 import Duplicate from './views/Duplicate.vue'
 import Users from './views/Users.vue'
 import Graph from './views/Graph.vue'
+import GraphSage from './views/GraphSage.vue'
 import Risk from './views/Risk.vue'
 import Trend from './views/Trend.vue'
 import Alert from './views/Alert.vue'
@@ -18,6 +19,7 @@ const routes = [
   { path: '/duplicate', component: Duplicate, meta: { title: '近重复评论', icon: '⧉' } },
   { path: '/users', component: Users, meta: { title: '用户异常行为', icon: '◉' } },
   { path: '/graph', component: Graph, meta: { title: '用户—商品关系图', icon: '◎' } },
+  { path: '/graphsage', component: GraphSage, meta: { title: 'GraphSAGE 图分析', icon: '⬡' } },
   { path: '/risk', component: Risk, meta: { title: '商品风险评估', icon: '▲' } },
   { path: '/trend', component: Trend, meta: { title: '商品趋势预测', icon: '⌁' } },
   { path: '/alert', component: Alert, meta: { title: '实时预警', icon: '⚡' } },

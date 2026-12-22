@@ -20,26 +20,37 @@
 
 ## 启动和停止
 
+在项目根目录（`compose.yaml` 所在处）：
+
 ```bash
-cd amazon-review-deploy
+docker compose up -d --build
+```
+
+或使用脚本（Mac + Colima 会自动拉起 Docker 引擎；Windows 装了 Docker Desktop 也可用）：
+
+```bash
 ./scripts/start.sh
 ```
 
 停止但保留分析结果：
 
 ```bash
-./scripts/stop.sh
+docker compose stop
+# 或 ./scripts/stop.sh
 ```
 
 不要使用 `docker compose down -v`，除非确实要删除已经计算好的 Spark 结果。
 
-## 数据挂载
+## 数据挂载（与 Windows 本机直跑共用）
 
-容器只读挂载：
+容器只读挂载（相对 `compose.yaml` 所在的项目根目录）：
 
 ```text
-../data/collect/processed -> /app/data（相对于 compose.yaml）
+./data/collect/processed_bak -> /app/data
 ```
+
+与 Windows 直跑时 `SparkConfig` 的默认数据目录**同一份数据**，不必拷贝两套。
+分析结果统一写到 Docker 卷 `analysis-data`（容器内 `/analysis`），对应本机 `D:\AmazonReviews\data\analysis` 时可通过环境变量 `AMAZON_ANALYSIS_DIR` 对齐。
 
 后端启动时加载：
 

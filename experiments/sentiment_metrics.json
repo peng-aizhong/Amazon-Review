@@ -1,0 +1,78 @@
+{
+  "experiment": "spark_mllib_review_sentiment_classification",
+  "label_definition": {
+    "positive": "4-5 stars",
+    "negative": "1-2 stars",
+    "excluded": "3 stars and content shorter than 20 characters"
+  },
+  "split_method": "Deterministic SHA-256 bucket by parent_asin; each product belongs to exactly one split.",
+  "rows": {
+    "train": {
+      "total": 322360,
+      "negative": 64890,
+      "positive": 257470
+    },
+    "validation": {
+      "total": 61328,
+      "negative": 12415,
+      "positive": 48913
+    },
+    "test": {
+      "total": 67420,
+      "negative": 13591,
+      "positive": 53829
+    }
+  },
+  "features": {
+    "text": "lowercased title + text",
+    "pipeline": [
+      "Tokenizer",
+      "StopWordsRemover",
+      "CountVectorizer(vocabSize=16384, minDF=3)",
+      "IDF(minDocFreq=1)"
+    ],
+    "class_weighting": "inverse-frequency class weights computed on the training set"
+  },
+  "validation": {
+    "logistic_regression_macro_f1": 0.884629,
+    "naive_bayes_macro_f1": 0.850651,
+    "selected_model": "logistic_regression"
+  },
+  "test": {
+    "logistic_regression": {
+      "rows": 67420,
+      "accuracy": 0.929442,
+      "macro_f1": 0.896614,
+      "precision_negative": 0.778886,
+      "recall_negative": 0.907659,
+      "precision_positive": 0.97567,
+      "recall_positive": 0.934942,
+      "roc_auc": 0.968803,
+      "pr_auc": 0.989652,
+      "tn": 12336,
+      "fp": 1255,
+      "fn": 3502,
+      "tp": 50327
+    },
+    "naive_bayes": {
+      "rows": 67420,
+      "accuracy": 0.907179,
+      "macro_f1": 0.865534,
+      "precision_negative": 0.724815,
+      "recall_negative": 0.869767,
+      "precision_positive": 0.965369,
+      "recall_positive": 0.916625,
+      "roc_auc": 0.943867,
+      "pr_auc": 0.979919,
+      "tn": 11821,
+      "fp": 1770,
+      "fn": 4488,
+      "tp": 49341
+    }
+  },
+  "mismatch_candidates": {
+    "test_rows": 4757,
+    "average_confidence": 0.8133,
+    "note": "Text-rating mismatch is a weak-label inconsistency signal, not proof of a fake review."
+  }
+}

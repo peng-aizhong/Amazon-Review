@@ -1,11 +1,6 @@
 <template>
   <div>
     <h2>评论异常检测</h2>
-    <p class="hint">
-      两种方法：<strong>Z-Score</strong> 找长度/大写比例明显偏离的评论 ·
-      <strong>孤立森林</strong>（图中"综合异常"）= 综合 9 个特征算出的异常分，分数越高越反常。
-      异常 ≠ 虚假，只是"值得看看"
-    </p>
     <div class="row">
       <div class="panel"><h3>异常等级分布</h3><div ref="distRef" class="chart"></div></div>
       <div class="panel"><h3>异常原因 Top</h3><div ref="reasonRef" class="chart"></div></div>

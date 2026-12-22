@@ -28,7 +28,8 @@ import org.apache.flink.util.Collector
  */
 object FlinkAlertJob {
 
-  val Bootstrap = "localhost:9092"
+  val Bootstrap = sys.env
+    .getOrElse("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
   val Topic = "amazon-reviews-replay"
 
   case class ReviewEvent(
@@ -108,9 +109,12 @@ object FlinkAlertJob {
       windowed.process(new AlertProcessFunction())
 
     // 落盘供前端读取（JSONL）
-    val outPath = sys.props.getOrElse("flink.alerts.path",
-      sys.env.getOrElse("FLINK_ALERTS_PATH",
-        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"))
+    val outPath = sys.props.get("flink.alerts.path")
+      .orElse(sys.env.get("FLINK_ALERTS_PATH"))
+      .getOrElse {
+        val outDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
+        java.nio.file.Paths.get(outDir, "flink_alerts.jsonl").toString
+      }
     alerts.addSink(new org.apache.flink.streaming.api.functions.sink.SinkFunction[WindowAlert] {
       private val mapper = new ObjectMapper()
       override def invoke(a: WindowAlert, context: org.apache.flink.streaming.api.functions.sink.SinkFunction.Context): Unit = {

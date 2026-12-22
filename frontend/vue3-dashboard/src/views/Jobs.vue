@@ -1,7 +1,6 @@
 <template>
   <div>
     <h2>实验任务</h2>
-    <p class="hint">点击运行对应实验，结果写入 Hive 供各页面查询</p>
     <div class="panel">
       <table>
         <thead><tr><th>任务</th><th>说明</th><th>状态</th><th>操作</th></tr></thead>
@@ -29,11 +28,15 @@ import api from '../api.js'
 const jobs = [
   { id: 'review_stats', name: '实验一 评论统计', desc: '评分/文本/用户/商品/时间统计 → 5 张 Hive 表' },
   { id: 'anomaly', name: '实验二 异常检测', desc: 'Z-Score + Isolation Forest → review_anomaly_results' },
+  { id: 'sentiment', name: 'Spark MLlib 情感分类', desc: 'TF-IDF + 逻辑回归/朴素贝叶斯 → sentiment_*' },
   { id: 'duplicate', name: '实验三 近重复评论', desc: 'SHA1 + SimHash + MinHashLSH → duplicate_*' },
   { id: 'user_anomaly', name: '实验四 用户异常', desc: '四维用户风险分 → user_anomaly_results' },
   { id: 'louvain', name: '实验五 Louvain 社区', desc: 'GraphX 二部图 + Louvain → graph_*' },
+  { id: 'graph_risk', name: '图拓扑 × 用户风险', desc: '离线预聚合度数、风险等级与社区风险 → graph_risk_*' },
   { id: 'risk', name: '实验六 商品风险', desc: '六维加权 → product_risk_results' },
   { id: 'trend', name: '实验七 趋势预测', desc: 'LR + RF 月度评论量预测 → product_trend_predictions' },
+  { id: 'kmeans', name: '商品 KMeans 分群', desc: 'Spark MLlib 标准化 + K=3—7 轮廓系数选择 → product_clusters' },
+  { id: 'explainability', name: '模型解释预聚合', desc: '生成 KMeans 标准化簇中心解释 → kmeans_cluster_centers' },
   { id: 'replay', name: '实验八 Kafka 回放', desc: '历史评论写入 Kafka，供 Flink 消费' }
 ]
 const st = ref({})

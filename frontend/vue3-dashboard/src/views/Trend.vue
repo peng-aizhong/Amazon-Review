@@ -1,18 +1,14 @@
 <template>
   <div>
     <h2>商品趋势预测</h2>
-    <p class="hint">
-      预测商品的<strong>月度评论数</strong>（不是销量）。选品规则：评论≥100 条、跨度≥24 个月、活跃月≥12 的
-      <strong>{{ productCount }} 个商品</strong>（不是随便选——评论太少没法建模）。按时间先后 7:3 划分训练/测试
-    </p>
     <div class="row">
       <div class="panel">
         <h3>模型性能（真实测试集）</h3>
         <div class="metric-cards">
-          <div class="stat-card"><div class="stat-label">线性回归 MAE</div><div class="stat-value">{{ fmt(m.mae_linear) }}</div></div>
-          <div class="stat-card"><div class="stat-label">线性回归 MAPE</div><div class="stat-value">{{ fmt(m.mape_linear) }}%</div></div>
-          <div class="stat-card"><div class="stat-label">随机森林 MAE</div><div class="stat-value">{{ fmt(m.mae_rf) }}</div></div>
-          <div class="stat-card"><div class="stat-label">随机森林 MAPE</div><div class="stat-value">{{ fmt(m.mape_rf) }}%</div></div>
+          <div class="stat-card"><div class="stat-label">上月值 WAPE</div><div class="stat-value">{{ fmt(m.wape_persistence) }}%</div></div>
+          <div class="stat-card"><div class="stat-label">三月均值 WAPE</div><div class="stat-value">{{ fmt(m.wape_moving_average) }}%</div></div>
+          <div class="stat-card"><div class="stat-label">线性回归 WAPE</div><div class="stat-value">{{ fmt(m.wape_linear) }}%</div></div>
+          <div class="stat-card"><div class="stat-label">随机森林 WAPE</div><div class="stat-value">{{ fmt(m.wape_rf) }}%</div></div>
         </div>
         <div ref="cmpRef" class="chart"></div>
       </div>
@@ -39,7 +35,11 @@ import api from '../api.js'
 
 const products = ref([]); const asin = ref('')
 const currentTitle = ref('')
-const m = ref({ mae_linear: '-', rmse_linear: '-', mape_linear: '-', mae_rf: '-', rmse_rf: '-', mape_rf: '-' })
+const m = ref({
+  wape_persistence: '-', wape_moving_average: '-', wape_linear: '-', wape_rf: '-',
+  mae_persistence: '-', mae_moving_average: '-', mae_linear: '-', mae_rf: '-',
+  rmse_persistence: '-', rmse_moving_average: '-', rmse_linear: '-', rmse_rf: '-'
+})
 const cmpRef = ref(null); const fcRef = ref(null)
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const arr = (d) => Array.isArray(d) ? d : []
@@ -58,12 +58,14 @@ async function loadSeries() {
   fcChart = fcChart || echarts.init(fcRef.value)
   fcChart.setOption({
     backgroundColor: 'transparent',
-    legend: { data: ['实际值', '线性回归', '随机森林'], textStyle: { color: '#5a6785' }, top: 0 },
+    legend: { data: ['实际值', '上月值', '三月均值', '线性回归', '随机森林'], textStyle: { color: '#5a6785' }, top: 0 },
     grid: { left: 45, right: 20, top: 36, bottom: 30 },
     xAxis: { type: 'category', data: rows.map(r => r.target_month), axisLabel: { color: '#5a6785', rotate: 45 } },
     yAxis: { type: 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
     series: [
       { name: '实际值', type: 'line', data: rows.map(r => r.actual_review_count == null ? null : Number(r.actual_review_count)), itemStyle: { color: '#4f5df0' } },
+      { name: '上月值', type: 'line', lineStyle: { type: 'dotted' }, data: rows.map(r => Number(r.predicted_persistence)), itemStyle: { color: '#64748b' } },
+      { name: '三月均值', type: 'line', lineStyle: { type: 'dotted' }, data: rows.map(r => Number(r.predicted_moving_average)), itemStyle: { color: '#8b5cf6' } },
       { name: '线性回归', type: 'line', lineStyle: { type: 'dashed' }, data: rows.map(r => Number(r.predicted_linear)), itemStyle: { color: '#f59e0b' } },
       { name: '随机森林', type: 'line', lineStyle: { type: 'dashed' }, data: rows.map(r => Number(r.predicted_random_forest)), itemStyle: { color: '#10b981' } }
     ]
@@ -88,6 +90,8 @@ onMounted(async () => {
       xAxis: { type: 'category', data: ['MAE', 'RMSE'], axisLabel: { color: '#5a6785' } },
       yAxis: { type: 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
       series: [
+        { name: '上月值', type: 'bar', data: [Number(m.value.mae_persistence), Number(m.value.rmse_persistence)], itemStyle: { color: '#64748b', borderRadius: [6, 6, 0, 0] }, barWidth: 24 },
+        { name: '三月均值', type: 'bar', data: [Number(m.value.mae_moving_average), Number(m.value.rmse_moving_average)], itemStyle: { color: '#8b5cf6', borderRadius: [6, 6, 0, 0] }, barWidth: 24 },
         { name: '线性回归', type: 'bar', data: [Number(m.value.mae_linear), Number(m.value.rmse_linear)], itemStyle: { color: '#4f5df0', borderRadius: [6, 6, 0, 0] }, barWidth: 36 },
         { name: '随机森林', type: 'bar', data: [Number(m.value.mae_rf), Number(m.value.rmse_rf)], itemStyle: { color: '#10b981', borderRadius: [6, 6, 0, 0] }, barWidth: 36 }
       ]

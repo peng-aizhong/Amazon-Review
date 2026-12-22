@@ -1,14 +1,13 @@
 <template>
   <div>
     <h2>评论统计分析</h2>
-    <p class="hint">评分 / 文本 / 用户 / 商品 / 时间 · 全部来自 50 万条评论真实统计</p>
     <div class="row">
-      <div class="panel"><h3>评分分布 <span class="dim">五档评论数（高分占比高是本数据真实特征）</span></h3><div ref="ratingRef" class="chart"></div></div>
+      <div class="panel"><h3>评分分布</h3><div ref="ratingRef" class="chart"></div></div>
       <div class="panel"><h3>月度评论量</h3><div ref="timeRef" class="chart"></div></div>
     </div>
     <div class="row">
-      <div class="panel"><h3>文本长度 vs 评分 <span class="dim">2-4 星长度接近（~340字）；1星263字、5星198字</span></h3><div ref="boxRef" class="chart"></div></div>
-      <div class="panel"><h3>用户评论数分布 <span class="dim">多数用户只评论过 1-2 次</span></h3><div ref="tailRef" class="chart"></div></div>
+      <div class="panel"><h3>文本长度 vs 评分</h3><div ref="boxRef" class="chart"></div></div>
+      <div class="panel"><h3>用户评论数分布</h3><div ref="tailRef" class="chart"></div></div>
     </div>
     <div class="panel">
       <h3>商品评论量 Top10</h3>

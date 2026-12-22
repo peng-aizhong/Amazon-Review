@@ -1,0 +1,116 @@
+services:
+  backend:
+    build:
+      context: ./backend-springboot
+    container_name: amazon-review-backend
+    restart: unless-stopped
+    environment:
+      AMAZON_DATABASE: amazon_reviews
+      AMAZON_DATA_DIR: /app/data
+      AMAZON_ANALYSIS_DIR: /analysis
+      AMAZON_EXPERIMENTS_DIR: /app/experiments
+      AMAZON_OUTPUT_DIR: /analysis/output
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPARK_MASTER: local[2]
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE: ${LLM_API_BASE:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+    volumes:
+      - ../data/collect/processed:/app/data:ro
+      - ./experiments:/app/experiments:ro
+      - analysis-data:/analysis
+    ports:
+      - "8085:8085"
+    mem_limit: 2600m
+    shm_size: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8085'"]
+      interval: 15s
+      timeout: 5s
+      retries: 30
+      start_period: 45s
+
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: amazon-review-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://0.0.0.0:9092,CONTROLLER://kafka:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_RETENTION_HOURS: 1
+    ports:
+      - "9092:9092"
+    mem_limit: 800m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 8s
+      retries: 20
+      start_period: 20s
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    container_name: amazon-review-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        /opt/kafka/bin/kafka-topics.sh
+        --bootstrap-server kafka:29092
+        --create --if-not-exists
+        --topic amazon-reviews-replay
+        --partitions 3
+        --replication-factor 1
+    restart: "no"
+
+  alert-worker:
+    image: amazon-review-deploy-backend:latest
+    container_name: amazon-review-alert-worker
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      AMAZON_ANALYSIS_DIR: /analysis
+      AMAZON_OUTPUT_DIR: /analysis/output
+    volumes:
+      - analysis-data:/analysis
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        java -Djarmode=layertools -jar /app/app.jar extract
+        --destination /tmp/flink-runtime;
+        exec java $$JAVA_OPTS
+        -cp '/tmp/flink-runtime/application/BOOT-INF/classes:/tmp/flink-runtime/dependencies/BOOT-INF/lib/*'
+        com.amazonreviews.streaming.FlinkAlertJob
+    mem_limit: 1200m
+
+  frontend:
+    build:
+      context: ./frontend/vue3-dashboard
+    container_name: amazon-review-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+    mem_limit: 128m
+
+volumes:
+  analysis-data:

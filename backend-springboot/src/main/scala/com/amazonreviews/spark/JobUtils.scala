@@ -42,4 +42,21 @@ object JobUtils {
   def batchId(prefix: String): String = s"$prefix-${System.currentTimeMillis()}"
 
   def log(msg: String): Unit = println(s"[job] ${Instant.now()} $msg")
+
+  /**
+   * 统一 review_id：
+   *  - 若采集阶段已持久化 review_id 列则直接使用；
+   *  - 否则由 user_id+parent_asin+timestamp+内容哈希+运行内序号确定性生成。
+   * 所有实验共用此入口，保证跨任务 ID 一致。
+   */
+  def ensureReviewId(df: DataFrame): DataFrame = {
+    if (df.columns.contains("review_id")) df
+    else {
+      import org.apache.spark.sql.functions._
+      df.withColumn("_rn", monotonically_increasing_id())
+        .withColumn("review_id", sha2(concat_ws("||",
+          col("user_id"), col("parent_asin"), col("timestamp"), col("_rn")), 256))
+        .drop("_rn")
+    }
+  }
 }

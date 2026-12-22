@@ -18,13 +18,38 @@ import org.apache.spark.sql.functions._
  */
 object GraphCommunityJob {
 
-  /** Louvain：节点尝试迁移到邻居社区，按模块度增益 ΔQ 决定 */
+  /** 模块度 Q = Σ_c [ Σin_c/(2m) - (Σtot_c/(2m))² ] */
+  private def modularity(g: Graph[Long, Double], m: Double): Double = {
+    if (m == 0.0) return 0.0
+    // 社区内边权和 Σin（无向边只存一次，直接累加）
+    val inW = g.triplets
+      .filter(t => t.srcAttr == t.dstAttr)
+      .map(_.attr).sum()
+    // 社区总强度 Σtot
+    val totByComm = g.aggregateMessages[Double](
+      ctx => { ctx.sendToSrc(ctx.attr); ctx.sendToDst(ctx.attr) },
+      _ + _
+    ).join(g.vertices)
+      .map { case (_, (k, c)) => (c, k) }
+      .reduceByKey(_ + _)
+      .map(_._2)
+    val second = totByComm.map(t => (t / (2 * m)) * (t / (2 * m))).sum()
+    inW / (2 * m) - second
+  }
+
+  /**
+   * Louvain（GraphX 并行近似实现）：每轮基于上一轮社区快照批量评估 ΔQ，
+   * 选择最大正增益迁移。非逐节点串行标准 Louvain，不保证每轮 Q 严格单调，
+   * 已记录每轮 Q 与迁移数以便验证；小图 selfTest 守住正确性底线。
+   */
   def louvain(g: Graph[Long, Double], maxPasses: Int = 12): Graph[Long, Double] = {
     val m = g.edges.map(_.attr).sum()
     if (m == 0.0) return g
     val m2 = m * 2.0 // 2m
 
     var current = g
+    var lastQ = modularity(current, m)
+    JobUtils.log(f"[louvain] pass=init Q=$lastQ%.6f")
     for (pass <- 0 until maxPasses) {
       // 节点强度 k_i
       val degrees = current.aggregateMessages[Double](
@@ -80,8 +105,10 @@ object GraphCommunityJob {
       val next = Graph(moved, current.edges, 0L)
       val changed = current.vertices.join(next.vertices)
         .filter { case (_, (a, b)) => a != b }.count()
+      val q = modularity(next, m)
       current = next
-      JobUtils.log(s"[louvain] pass=$pass changed=$changed")
+      JobUtils.log(f"[louvain] pass=$pass changed=$changed Q=$q%.6f (ΔQ=${q - lastQ}%.6f)")
+      lastQ = q
       // 收敛：无节点迁移，或达到最大轮数
       if (changed == 0) return current
     }
@@ -133,21 +160,20 @@ object GraphCommunityJob {
     val namedNodes = rawNodes.zipWithUniqueId()
       .map { case ((typ, name), id) => (name, (id, typ)) }
 
-    val idMap = namedNodes.map { case (name, (id, _)) => (name, id) }.collectAsMap()
-    val idMapB = spark.sparkContext.broadcast(idMap)
+    val idMap = namedNodes.map { case (name, (id, _)) => (name, id) }
+    // 分布式 Join 构边，避免全量 collectAsMap 到 Driver（约 50 万节点）
+    val userIds = idMap.filter(_._1.startsWith("U:")).map { case (n, i) => (n.drop(2), i) }
+    val prodIds = idMap.filter(_._1.startsWith("P:")).map { case (n, i) => (n.drop(2), i) }
+    val edgeTriplets = edgesDf.rdd.map(r => (r.getString(0), (r.getString(1), r.getDouble(2))))
+      .join(userIds)
+      .map { case (_, ((prod, w), uId)) => (prod, (uId, w)) }
+      .join(prodIds)
+      .map { case (_, ((uId, w), pId)) => (uId, pId, w) }
 
     val nodes: RDD[(VertexId, (String, String))] = namedNodes
       .map { case (name, (id, typ)) => (id, (typ, name.drop(2))) }
 
-    val eRdd: RDD[Edge[Double]] = edgesDf.rdd.flatMap { r =>
-      val uName = "U:" + r.getString(0)
-      val pName = "P:" + r.getString(1)
-      val m = idMapB.value
-      (m.get(uName), m.get(pName)) match {
-        case (Some(u), Some(p)) => Some(Edge(u, p, r.getDouble(2)))
-        case _ => None
-      }
-    }
+    val eRdd: RDD[Edge[Double]] = edgeTriplets.map { case (u, p, w) => Edge(u, p, w) }
 
     val eDedup = eRdd.map(e => ((e.srcId, e.dstId), e.attr))
       .reduceByKey(_ + _)

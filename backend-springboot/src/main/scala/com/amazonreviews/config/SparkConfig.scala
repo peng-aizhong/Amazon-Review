@@ -14,8 +14,26 @@ import org.springframework.context.annotation.{Bean, Configuration}
 class SparkConfig {
 
   val Database: String = sys.env.getOrElse("AMAZON_DATABASE", "amazon_reviews")
-  val DataDir: String = sys.env.getOrElse("AMAZON_DATA_DIR",
-    "D:\\AmazonReviews\\data\\collect\\processed_bak")
+
+  /**
+   * 数据目录解析（与 CollectService 输出目录统一）：
+   *   1. 环境变量 AMAZON_DATA_DIR
+   *   2. data/collect/processed（采集默认输出）
+   *   3. data/collect/processed_bak（历史备份，仅当 processed 缺文件时回退）
+   */
+  val DataDir: String = {
+    val processed = "D:\\AmazonReviews\\data\\collect\\processed"
+    val backup = "D:\\AmazonReviews\\data\\collect\\processed_bak"
+    def hasData(p: String): Boolean =
+      java.nio.file.Files.exists(Paths.get(p, "reviews_clean.parquet"))
+    sys.env.get("AMAZON_DATA_DIR").getOrElse {
+      if (hasData(processed)) processed
+      else if (hasData(backup)) {
+        System.err.println(s"[spark] $processed 缺少数据，回退使用 $backup")
+        backup
+      } else processed
+    }
+  }
   val AnalysisDir: String = sys.env.getOrElse("AMAZON_ANALYSIS_DIR",
     "D:\\AmazonReviews\\data\\analysis")
   val SparkMaster: String = sys.env.getOrElse("SPARK_MASTER", "local[*]")
@@ -58,7 +76,14 @@ class SparkConfig {
       LocalCatalog.initialize(spark, Paths.get(DataDir), Paths.get(AnalysisDir))
     } catch {
       case e: Throwable =>
-        println(s"[spark] catalog init warn: ${e.getMessage}")
+        val missing = Seq("reviews_clean.parquet", "review_text_features.parquet",
+          "user_product_edges.parquet", "product_metadata.parquet")
+          .filterNot(f => java.nio.file.Files.exists(Paths.get(DataDir, f)))
+        System.err.println(s"[spark] FATAL catalog init failed: ${e.getMessage}")
+        System.err.println(s"[spark] DataDir=$DataDir  missing=${if (missing.isEmpty) "(none)" else missing.mkString(",")}")
+        System.err.println(s"[spark] 请先运行数据采集（POST /api/collect/start）或设置 AMAZON_DATA_DIR")
+        throw new IllegalStateException(
+          s"Spark catalog init failed, missing=${missing.mkString(",")} in $DataDir", e)
     }
     spark
   }

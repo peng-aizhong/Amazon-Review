@@ -34,7 +34,17 @@ function Stop-Port($port, $name) {
 if (-not $FrontendOnly) { Stop-Port 8085 "backend" }
 if (-not $BackendOnly)  { Stop-Port 5173 "frontend" }
 
-# 2) 后端（含前端静态资源 → 打开 http://localhost:8085 即可）
+# 2) 确保前端 dist 已构建（SpaWebConfig 托管该目录）
+$dist = "$root\frontend\vue3-dashboard\dist\index.html"
+if (-not (Test-Path $dist)) {
+    Write-Host "[build] 前端 dist 不存在，自动构建..."
+    Set-Location "$root\frontend\vue3-dashboard"
+    if (-not (Test-Path "node_modules")) { npm install }
+    npm run build
+    Set-Location $root
+}
+
+# 3) 后端（含前端静态资源 → 打开 http://localhost:8085 即可）
 if (-not $FrontendOnly) {
     $opens = "--add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/sun.nio.cs=ALL-UNNAMED"
     Write-Host "[start] backend -> http://localhost:8085  (含完整界面)"

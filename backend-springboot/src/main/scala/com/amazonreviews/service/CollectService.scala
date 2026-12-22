@@ -70,7 +70,9 @@ class CollectService(spark: SparkSession) {
     else Try(LocalDate.ofInstant(Instant.ofEpochMilli(ts), ZoneOffset.UTC).toString).getOrElse(null)
 
   // ---------- typed schemas（与 Python pyarrow schema 字段类型一致） ----------
+  // review_id：采集阶段生成并持久化，下游实验统一使用（不再各自生成）
   private val ReviewSchema = StructType(Seq(
+    StructField("review_id", StringType),
     StructField("rating", DoubleType), StructField("title", StringType),
     StructField("text", StringType), StructField("asin", StringType),
     StructField("parent_asin", StringType), StructField("user_id", StringType),
@@ -78,6 +80,7 @@ class CollectService(spark: SparkSession) {
     StructField("helpful_vote", LongType), StructField("verified_purchase", BooleanType)))
 
   private val TextSchema = StructType(Seq(
+    StructField("review_id", StringType),
     StructField("parent_asin", StringType), StructField("user_id", StringType),
     StructField("timestamp", LongType), StructField("text_length", IntegerType),
     StructField("title_length", IntegerType), StructField("exclamation_count", IntegerType),
@@ -203,8 +206,9 @@ class CollectService(spark: SparkSession) {
         return "skipped: outputs already exist"
       }
 
-      // 清理上一轮半成品，避免 Append 重复写入
-      Seq("reviews_clean.parquet", "review_text_features.parquet", "user_product_edges.parquet")
+      // 清理上一轮全部输出（含 product_metadata），避免 Append 重复写入
+      Seq("reviews_clean.parquet", "review_text_features.parquet",
+          "user_product_edges.parquet", "product_metadata.parquet", "sampling_manifest.json")
         .foreach { n =>
           val p = ProcessedDir.resolve(n)
           if (Files.exists(p)) {
@@ -251,6 +255,16 @@ class CollectService(spark: SparkSession) {
       val userProduct = mutable.Map.empty[(String, String), Int]
       var actualReviews = 0
 
+      // 稳定 review_id：内容哈希 + 冲突消歧序号（同哈希第 2 条起追加 _2/_3），
+      // 持久化到 reviews / review_text_features，下游统一引用。
+      val idSeen = mutable.Map.empty[String, Int]
+      def makeReviewId(userId: String, parent: String, ts: Long, textSha1: String): String = {
+        val base = sha1Hex(s"$userId||$parent||$ts||$textSha1")
+        val n = idSeen.getOrElseUpdate(base, 0) + 1
+        idSeen(base) = n
+        if (n == 1) base else s"${base}_$n"
+      }
+
       def flush(): Unit = {
         appendParquet(reviewRows, ProcessedDir.resolve("reviews_clean.parquet"), ReviewSchema)
         appendParquet(textRows, ProcessedDir.resolve("review_text_features.parquet"), TextSchema)
@@ -274,12 +288,15 @@ class CollectService(spark: SparkSession) {
           rawOut.write(mapper.writeValueAsString(node))
           rawOut.write("\n")
 
-          reviewRows += Row(rating, title, text, asin, parent, userId, ts, date, helpful, verified)
+          val textSha1 = sha1Hex(text)
+          val rid = makeReviewId(userId, parent, ts, textSha1)
+
+          reviewRows += Row(rid, rating, title, text, asin, parent, userId, ts, date, helpful, verified)
           textRows += {
             val letters = text.count(_.isLetter)
             val upperRatio = if (letters == 0) 0.0 else text.count(_.isUpper).toDouble / letters
-            Row(parent, userId, ts, text.length, title.length,
-              text.count(_ == '!'), text.count(_ == '?'), upperRatio, sha1Hex(text))
+            Row(rid, parent, userId, ts, text.length, title.length,
+              text.count(_ == '!'), text.count(_ == '?'), upperRatio, textSha1)
           }
           edgeRows += Row(userId, parent, asin, ts, rating, verified, helpful)
 

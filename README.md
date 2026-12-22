@@ -44,7 +44,6 @@ cp .env.example .env       # 可选：配置外部 LLM_API_KEY
 - GraphSAGE 页面展示已有实验结果；Mac Docker 演示版不重新训练 PyTorch 图模型。
 - 趋势预测目标是月度评论量，不是销量。
 - LLM 风险解释只能使用检索到的风险字段和原始评论；未配置密钥时使用抽取式证据摘要。
-- `frontend/vue3-dashboard/public/dqn_comparison_metrics.json` 是独立成员的 DQN 模拟审核策略实验指标，当前尚未接入页面和主流程；其结论仅适用于该模拟环境。
 - 当前自动化覆盖以 Docker 构建和 API 冒烟测试为主，尚缺少完整单元测试与大数据集群性能测试。
 
 | 模块 | 内容 |

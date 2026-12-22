@@ -46,7 +46,7 @@ object ReplayProducer {
     val mapper = new ObjectMapper()
 
     var sent = 0
-    var sendFail = 0
+    val sendFail = new java.util.concurrent.atomic.AtomicInteger(0)
     var batchStart = System.currentTimeMillis()
     val start = System.currentTimeMillis()
     try {
@@ -71,7 +71,7 @@ object ReplayProducer {
           override def onCompletion(
               metadata: org.apache.kafka.clients.producer.RecordMetadata,
               exception: Exception): Unit = {
-            if (exception != null) sendFail += 1
+            if (exception != null) sendFail.incrementAndGet()
           }
         })
         sent += 1
@@ -88,7 +88,7 @@ object ReplayProducer {
     } finally producer.close()
 
     val secs = (System.currentTimeMillis() - start) / 1000.0
-    s"replay done: sent=$sent fail=$sendFail to $Topic in ${secs}s (~${(sent / math.max(secs, 0.001)).toInt}/s)"
+    s"replay done: sent=$sent fail=${sendFail.get()} to $Topic in ${secs}s (~${(sent / math.max(secs, 0.001)).toInt}/s)"
   }
 
   def main(args: Array[String]): Unit = {

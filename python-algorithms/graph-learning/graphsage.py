@@ -40,7 +40,6 @@ EPOCHS = 30            # 短 cosine 调度（T_max=30）：LR 快速衰减避免
                        # 实测 T_max=200 时 val AUC 在 ep25 后崩到 ~0.42，T_max=30 单种子 test AUC=0.7724
 LR = 1e-3              # 原 5e-4：配合 cosine 衰减至 1e-5
 ETA_MIN = 1e-5
-NEG_RATIO = 1          # 保留 CLI 兼容（历史实现未实际使用）
 VAL_RATIO = 0.1
 VAL_EVERY = 5          # 细粒度选模：val 峰值出现在 ep5-10，25 太粗会错过
 SEEDS = "42,43,44"
@@ -111,16 +110,28 @@ def split_edges(n_edges: int, val_ratio: float = 0.1):
 
 
 def sample_neg_dst(src: np.ndarray, n_users: int, n_nodes: int, rng,
-                   known: set, max_try: int = 16) -> np.ndarray:
-    """二部图负采样：目标必须是商品节点，且不与 src 构成任何已知真实边。"""
+                   known: set, max_try: int = 32) -> np.ndarray:
+    """二部图负采样：目标必须是商品节点，且不与 src 构成任何已知真实边。
+    采样结束后严格复核；仍含真实边则抛异常，绝不静默返回。"""
     neg = rng.integers(n_users, n_nodes, size=len(src))
     for _ in range(max_try):
         bad = np.fromiter(
-            ((int(s), int(d)) in known) for s, d in zip(src, neg),
+            (((int(s), int(d)) in known) for s, d in zip(src, neg)),
             dtype=bool, count=len(src))
         if not bad.any():
             break
         neg[bad] = rng.integers(n_users, n_nodes, size=int(bad.sum()))
+    # 最终严格校验：不允许残留已知真实边
+    residual = np.fromiter(
+        (((int(s), int(d)) in known) for s, d in zip(src, neg)),
+        dtype=bool, count=len(src))
+    if residual.any():
+        raise RuntimeError(
+            f"negative sampling failed: {int(residual.sum())} samples collide with "
+            f"known edges after {max_try} retries")
+    # 目标必须落在商品区间
+    if (neg < n_users).any() or (neg >= n_nodes).any():
+        raise RuntimeError("negative sampling produced non-product destination")
     return neg
 
 

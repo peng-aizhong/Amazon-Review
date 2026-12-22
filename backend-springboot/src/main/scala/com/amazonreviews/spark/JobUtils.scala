@@ -9,7 +9,7 @@ import org.apache.spark.sql.{DataFrame, SaveMode}
 object JobUtils {
 
   private val AnalysisDir: String =
-    sys.env.getOrElse("AMAZON_ANALYSIS_DIR", "/analysis")
+    sys.env.getOrElse("AMAZON_ANALYSIS_DIR", "D:\\AmazonReviews\\data\\analysis")
   private val AnalysisRoot: String = Paths.get(AnalysisDir).toUri.toString.stripSuffix("/")
 
   /** 写 Parquet；本地/Docker 模式注册临时视图，Hive 模式同时注册外部表。 */
@@ -22,11 +22,17 @@ object JobUtils {
     val usesHive =
       spark.conf.getOption("spark.sql.catalogImplementation").exists(_.equalsIgnoreCase("hive"))
     if (usesHive) {
-      spark.sql(s"DROP TABLE IF EXISTS amazon_reviews.$tableName")
-      val cols = df.schema.fields.map(f => s"`${f.name}` ${f.dataType.simpleString}").mkString(", ")
-      spark.sql(
-        s"""CREATE EXTERNAL TABLE IF NOT EXISTS amazon_reviews.$tableName ($cols)
-           |STORED AS PARQUET LOCATION '$path'""".stripMargin)
+      try {
+        spark.sql(s"DROP TABLE IF EXISTS amazon_reviews.$tableName")
+        val cols = df.schema.fields.map(f => s"`${f.name}` ${f.dataType.simpleString}").mkString(", ")
+        spark.sql(
+          s"""CREATE EXTERNAL TABLE IF NOT EXISTS amazon_reviews.$tableName ($cols)
+             |STORED AS PARQUET LOCATION '$path'""".stripMargin)
+      } catch {
+        // Hive Metastore（Docker）无法访问 Windows file:/ 路径时，保留 TempView + Parquet 即可
+        case e: Throwable =>
+          println(s"[job] $tableName Hive 注册失败（保留临时视图）: ${e.getMessage.take(120)}")
+      }
     }
     val n = df.count()
     println(s"[$tableName] rows=$n batch=$batchId")

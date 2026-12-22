@@ -1,12 +1,6 @@
 <template>
   <div>
     <h2>近重复评论发现</h2>
-    <p class="hint">
-      三种算法：<strong>SHA1</strong> 找完全相同的评论 ·
-      <strong>SimHash</strong>（64位指纹，≥80%位相同）找改过几个字的评论 ·
-      <strong>MinHash</strong>（Jaccard≥0.70）找用词高度重叠的评论
-    </p>
-
     <div class="row">
       <div class="panel"><h3>各算法发现数量</h3><div ref="methodRef" class="chart"></div></div>
       <div class="panel"><h3>相似度分布</h3><div ref="simRef" class="chart"></div></div>

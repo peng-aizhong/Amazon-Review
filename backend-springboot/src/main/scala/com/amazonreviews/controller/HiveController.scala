@@ -99,11 +99,9 @@ class HiveController(spark: SparkSession, hive: HiveService) {
   @GetMapping(Array("/tables"))
   def tables(): String = {
     try {
-      val rows = hive.query("SHOW TABLES")
       val names = scala.collection.mutable.LinkedHashSet.empty[String]
-      rows.foreach { r =>
-        r.values.filter(v => v != null && v.nonEmpty && v != "amazon_reviews" && v != "false")
-          .foreach(v => names += v)
+      spark.catalog.listTables().collect().foreach { table =>
+        if (table.name.nonEmpty && table.name != "amazon_reviews") names += table.name
       }
       val items = names.toList.sorted.map { n =>
         val cnt = try hive.countOf(s"SELECT COUNT(*) AS cnt FROM `$n`").getOrElse("-")

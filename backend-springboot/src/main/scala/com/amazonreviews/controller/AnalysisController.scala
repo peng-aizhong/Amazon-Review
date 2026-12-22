@@ -230,51 +230,20 @@ class AnalysisController(hive: HiveService) {
       """SELECT degree, COUNT(*) cnt FROM graph_node_results
         |WHERE node_type='product' GROUP BY degree
         |ORDER BY CAST(degree AS INT) LIMIT 12""".stripMargin)
-    // 图拓扑 × 风险联动：按评论次数分桶看风险分
+    // 实验四 × 实验五的交叉结果由 GraphRiskSummaryJob 离线预聚合。
+    // 页面只读取小结果表，避免在 HTTP 请求中临时 JOIN 47 万用户。
     val riskByDeg = q(
-      """SELECT CASE
-        |  WHEN CAST(n.degree AS INT)=1 THEN 'A 只评1次'
-        |  WHEN CAST(n.degree AS INT)<=3 THEN 'B 评2-3次'
-        |  ELSE 'C 评4次+' END deg_bucket,
-        |  COUNT(*) user_cnt,
-        |  ROUND(AVG(CAST(u.user_risk_score AS DOUBLE)),4) avg_risk,
-        |  SUM(CASE WHEN u.anomaly_level <> 'normal' THEN 1 ELSE 0 END) anom_cnt
-        |FROM graph_node_results n JOIN user_anomaly_results u ON n.node_name = u.user_id
-        |WHERE n.node_type='user'
-        |GROUP BY CASE
-        |  WHEN CAST(n.degree AS INT)=1 THEN 'A 只评1次'
-        |  WHEN CAST(n.degree AS INT)<=3 THEN 'B 评2-3次'
-        |  ELSE 'C 评4次+' END""".stripMargin)
+      """SELECT deg_bucket, user_cnt, avg_risk, anom_cnt
+        |FROM graph_risk_by_degree Order By deg_bucket""".stripMargin)
     val highRiskDeg = q(
-      """SELECT CASE WHEN u.anomaly_level='normal' THEN 'A 正常用户' ELSE 'B 高风险用户' END utype,
-        |  COUNT(*) cnt, ROUND(AVG(CAST(n.degree AS INT)),3) avg_degree
-        |FROM graph_node_results n JOIN user_anomaly_results u ON n.node_name = u.user_id
-        |WHERE n.node_type='user'
-        |GROUP BY CASE WHEN u.anomaly_level='normal' THEN 'A 正常用户' ELSE 'B 高风险用户' END""".stripMargin)
-
-    // 混合社区成员（依赖 graph_node_community，作业未重跑时降级为空）
-    val mixedDetail =
-      try {
-        q("""SELECT nc.community_id, nc.node_type, nc.node_name,
-          |  COALESCE(p.title, nc.node_name) display_name
-          |FROM graph_node_community nc
-          |LEFT JOIN products p ON nc.node_name = p.parent_asin
-          |WHERE nc.node_type='product'
-          |  AND nc.community_id IN (
-          |    SELECT community_id FROM graph_community_results
-          |    WHERE CAST(user_count AS INT)>0 AND CAST(product_count AS INT)>0)""".stripMargin)
-      } catch { case _: Throwable => Nil }
-    val commRisk = try {
-      q("""SELECT nc.community_id,
-        |  COUNT(*) user_cnt,
-        |  SUM(CASE WHEN u.anomaly_level <> 'normal' THEN 1 ELSE 0 END) anom_cnt
-        |FROM graph_node_community nc
-        |JOIN user_anomaly_results u ON nc.node_name = u.user_id
-        |WHERE nc.node_type='user'
-        |GROUP BY nc.community_id
-        |HAVING SUM(CASE WHEN u.anomaly_level <> 'normal' THEN 1 ELSE 0 END) > 0
-        |ORDER BY anom_cnt DESC LIMIT 10""".stripMargin)
-    } catch { case _: Throwable => Nil }
+      """SELECT utype, cnt, avg_degree
+        |FROM graph_risk_by_type ORDER BY utype""".stripMargin)
+    val mixedDetail = q(
+      """SELECT community_id, node_type, node_name, display_name
+        |FROM graph_mixed_products ORDER BY community_id""".stripMargin)
+    val commRisk = q(
+      """SELECT community_id, user_cnt, anom_cnt
+        |FROM graph_community_risk ORDER BY anom_cnt DESC, user_cnt DESC""".stripMargin)
 
     ApiResponse.ok(ApiResponse.obj(
       ("nodes", "[" + nodeDist.map(rowJson).mkString(",") + "]"),
@@ -328,9 +297,12 @@ class AnalysisController(hive: HiveService) {
   // ---------- 实验八 实时预警 ----------
   @GetMapping(Array("/alerts"))
   def alerts(): String = {
-    val path = sys.props.getOrElse("flink.alerts.path",
-      sys.env.getOrElse("FLINK_ALERTS_PATH",
-        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"))
+    val path = sys.props.get("flink.alerts.path")
+      .orElse(sys.env.get("FLINK_ALERTS_PATH"))
+      .getOrElse {
+        val outputDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
+        s"$outputDir/flink_alerts.jsonl"
+      }
     val lines =
       try {
         val src = scala.io.Source.fromFile(path, "UTF-8")
@@ -359,11 +331,16 @@ class AnalysisController(hive: HiveService) {
   // ---------- 实验七 趋势 ----------
   @GetMapping(Array("/trend/metrics"))
   def trendMetrics(): String = {
-    // 指标只写在未来预测行上；历史明细行为 NULL，不能 LIMIT 1 误读
-    val m = q("""SELECT mae_linear, rmse_linear, mape_linear, mae_rf, rmse_rf, mape_rf
-      |FROM product_trend_predictions
-      |WHERE prediction_type = 'future_forecast'
-      |  AND mae_linear IS NOT NULL LIMIT 1""".stripMargin)
+    val m = q(
+      """SELECT mae_persistence, rmse_persistence, mape_persistence,
+        |  wape_persistence, smape_persistence,
+        |  mae_moving_average, rmse_moving_average, mape_moving_average,
+        |  wape_moving_average, smape_moving_average,
+        |  mae_linear, rmse_linear, mape_linear, wape_linear, smape_linear,
+        |  mae_rf, rmse_rf, mape_rf, wape_rf, smape_rf
+        |FROM product_trend_predictions
+        |WHERE prediction_type = 'future_forecast'
+        |  AND wape_linear IS NOT NULL LIMIT 1""".stripMargin)
     ApiResponse.ok(m.headOption.map(rowJson).getOrElse("{}"))
   }
 
@@ -372,8 +349,9 @@ class AnalysisController(hive: HiveService) {
     val id = asin.replace("'", "")
     // 历史测试 + 未来预测都要返回；未来行 priority 靠后但不能被 LIMIT 截断
     ok(q(
-      s"""SELECT t.target_month, t.actual_review_count, t.predicted_linear, t.predicted_random_forest,
-         |  t.prediction_type,
+      s"""SELECT t.target_month, t.actual_review_count,
+         |  t.predicted_persistence, t.predicted_moving_average,
+         |  t.predicted_linear, t.predicted_random_forest, t.prediction_type,
          |  COALESCE(p.title, t.parent_asin) product_title
          |FROM product_trend_predictions t LEFT JOIN products p ON t.parent_asin=p.parent_asin
          |WHERE t.parent_asin='$id'
@@ -387,4 +365,99 @@ class AnalysisController(hive: HiveService) {
       |  SUM(CAST(t.actual_review_count AS DOUBLE)) total_actual
       |FROM product_trend_predictions t LEFT JOIN products p ON t.parent_asin=p.parent_asin
       |GROUP BY t.parent_asin, p.title ORDER BY total_actual DESC LIMIT 10""".stripMargin))
+
+  // ---------- Spark MLlib 情感分类 ----------
+  @GetMapping(Array("/sentiment/metrics"))
+  def sentimentMetrics(): String = ok(q(
+    """SELECT model, rows, accuracy, macro_f1,
+      |  precision_negative, recall_negative,
+      |  precision_positive, recall_positive,
+      |  roc_auc, pr_auc, tn, fp, fn, tp
+      |FROM sentiment_model_metrics
+      |WHERE split='test'
+      |ORDER BY macro_f1 DESC""".stripMargin))
+
+  @GetMapping(Array("/sentiment/summary"))
+  def sentimentSummary(): String = ok(q(
+    """SELECT model_name, COUNT(*) evaluated_rows,
+      |  SUM(CASE WHEN mismatch THEN 1 ELSE 0 END) mismatch_rows,
+      |  ROUND(AVG(confidence), 4) average_confidence
+      |FROM sentiment_predictions GROUP BY model_name""".stripMargin))
+
+  @GetMapping(Array("/sentiment/mismatches"))
+  def sentimentMismatches(): String = ok(q(
+    """SELECT m.parent_asin, COALESCE(p.title, m.parent_asin) product_title,
+      |  m.rating, m.actual_sentiment, m.predicted_sentiment,
+      |  m.positive_probability, m.confidence, m.review_date,
+      |  m.title review_title, m.text_preview, m.model_name
+      |FROM sentiment_mismatch_examples m
+      |LEFT JOIN products p ON m.parent_asin=p.parent_asin
+      |ORDER BY CAST(m.confidence AS DOUBLE) DESC LIMIT 30""".stripMargin))
+
+  // ---------- Spark MLlib 商品 KMeans 分群 ----------
+  @GetMapping(Array("/clusters/metrics"))
+  def clusterMetrics(): String = {
+    val rows = q(
+    """SELECT selected_k, selected_seed, silhouette, training_cost,
+      |  iterations, product_count, feature_count
+      |FROM kmeans_model_metrics LIMIT 1""".stripMargin)
+    ApiResponse.ok(rows.headOption.map(rowJson).getOrElse("{}"))
+  }
+
+  @GetMapping(Array("/clusters/k-evaluation"))
+  def clusterKEvaluation(): String = ok(q(
+    """SELECT k, silhouette, training_cost, iterations
+      |FROM kmeans_k_evaluation ORDER BY CAST(k AS INT)""".stripMargin))
+
+  @GetMapping(Array("/clusters/seed-stability"))
+  def clusterSeedStability(): String = ok(q(
+    """SELECT seed, selected_k, silhouette, training_cost, iterations
+      |FROM kmeans_seed_stability ORDER BY CAST(seed AS INT)""".stripMargin))
+
+  @GetMapping(Array("/clusters/profile"))
+  def clusterProfile(): String = ok(q(
+    """SELECT cluster_id, cluster_label, product_count,
+      |  avg_review_count, avg_rating, avg_rating_variance,
+      |  avg_low_rating_ratio, avg_high_rating_ratio,
+      |  avg_verified_purchase_ratio, avg_helpful_positive_rate,
+      |  avg_text_length, avg_daily_concentration
+      |FROM kmeans_cluster_profile ORDER BY CAST(cluster_id AS INT)""".stripMargin))
+
+  @GetMapping(Array("/clusters/products"))
+  def clusterProducts(
+      @RequestParam(name = "cluster", required = false) cluster: String
+  ): String = {
+    val cond = Option(cluster)
+      .filter(_.nonEmpty)
+      .map(c => s" WHERE cluster_id='${c.replace("'", "").take(8)}'")
+      .getOrElse("")
+    ok(q(
+      s"""SELECT parent_asin, product_title, main_category, cluster_id, cluster_label,
+         |  review_count, avg_rating, low_rating_ratio, rating_variance,
+         |  verified_purchase_ratio, helpful_positive_rate,
+         |  avg_text_length, daily_concentration
+         |FROM product_clusters$cond
+         |ORDER BY CAST(review_count AS INT) DESC LIMIT 100""".stripMargin))
+  }
+
+  // ---------- 模型可解释性 ----------
+  @GetMapping(Array("/explain/trend"))
+  def explainTrend(): String = ok(q(
+    """SELECT model, feature, weight, abs_weight, direction, rank
+      |FROM trend_feature_importance
+      |ORDER BY model, CAST(rank AS INT)""".stripMargin))
+
+  @GetMapping(Array("/explain/sentiment"))
+  def explainSentiment(): String = ok(q(
+    """SELECT term, coefficient, abs_coefficient, direction,
+      |  direction_rank, model_name
+      |FROM sentiment_feature_weights
+      |ORDER BY direction, CAST(direction_rank AS INT)""".stripMargin))
+
+  @GetMapping(Array("/explain/kmeans"))
+  def explainKMeans(): String = ok(q(
+    """SELECT cluster_id, cluster_label, feature,
+      |  standardized_center, abs_center, direction
+      |FROM kmeans_cluster_centers
+      |ORDER BY CAST(cluster_id AS INT), CAST(abs_center AS DOUBLE) DESC""".stripMargin))
 }

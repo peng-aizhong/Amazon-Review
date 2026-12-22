@@ -26,6 +26,7 @@ Thumbs.db
 
 # ===== WorkBuddy =====
 .workbuddy/
+.env
 
 # ===== Python =====
 __pycache__/

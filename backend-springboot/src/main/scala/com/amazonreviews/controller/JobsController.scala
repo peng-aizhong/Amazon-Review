@@ -34,9 +34,14 @@ class JobsController(spark: SparkSession) {
     "duplicate" -> DuplicateReviewJob.run,
     "user_anomaly" -> UserAnomalyJob.run,
     "louvain" -> GraphCommunityJob.run,
+    "graph_risk" -> GraphRiskSummaryJob.run,
     "risk" -> ProductRiskJob.run,
     "trend" -> ProductTrendJob.run,
-    "replay" -> { s => ReplayProducer.run(s, 3000, 200000) }
+    "sentiment" -> SentimentClassificationJob.run,
+    "kmeans" -> ProductKMeansJob.run,
+    "explainability" -> ModelExplainabilityJob.run,
+    // Mac 演示环境限制 Driver 堆内存，回放 5 万条历史评论即可验证完整链路。
+    "replay" -> { s => ReplayProducer.run(s, 1000, 50000) }
   )
 
   @PostMapping(Array("/run"))

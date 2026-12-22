@@ -1,8 +1,6 @@
 <template>
   <div>
     <h2>GraphSAGE 图分析</h2>
-    <p class="hint">从 50 万条"用户—商品"关系中学习用户行为向量，并检验学习效果</p>
-
     <div v-if="!loaded" class="dim">加载中…</div>
 
     <template v-if="loaded && g">

@@ -1,7 +1,6 @@
 <template>
   <div>
     <h2>系统总览</h2>
-    <p class="hint">电商评论可信度分析与商品质量风险预警 · 数据来自 Hive 分析结果</p>
     <div class="cards">
       <div class="card"><div class="num">{{ ov.total_reviews }}</div><div class="lbl">评论总量</div></div>
       <div class="card"><div class="num">{{ ov.total_products }}</div><div class="lbl">商品数量</div></div>

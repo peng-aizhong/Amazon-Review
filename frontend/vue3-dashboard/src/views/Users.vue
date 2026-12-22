@@ -1,11 +1,6 @@
 <template>
   <div>
     <h2>用户异常行为</h2>
-    <p class="hint">
-      从 4 个角度给每个用户打风险分：<strong>评论频率</strong>、<strong>短时爆发</strong>（1小时内连发）、
-      <strong>极端评分</strong>（全1星或全5星）、<strong>覆盖面</strong>（评论商品过多）。
-      4 项加权平均 → 0~1 分；≥0.7 判为高风险。用户是 Amazon 匿名 ID，无显示名
-    </p>
     <div class="row">
       <div class="panel"><h3>用户异常等级分布</h3><div ref="distRef" class="chart"></div></div>
       <div class="panel"><h3>UserRisk 公式</h3>
@@ -13,7 +8,7 @@
       </div>
     </div>
     <div class="panel">
-      <h3>高风险用户 Top20 <span class="dim">风险≥0.7：短时爆发 + 极端评分 + 高频 + 广覆盖的组合</span></h3>
+      <h3>高风险用户 Top20</h3>
       <table>
         <thead><tr>
           <th>用户</th><th>评论数</th><th>均分</th><th>商品数</th><th>短间隔</th><th>风险分</th><th>等级</th><th>原因</th>

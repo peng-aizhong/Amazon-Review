@@ -1,10 +1,6 @@
 <template>
   <div>
     <h2>Hive 数据分析工作台</h2>
-    <p class="hint">
-      自己写 SQL 查询 Hive 数据仓库 · 查询结果自动推荐图表 · 仅允许 SELECT/SHOW/DESCRIBE（禁 DDL/DML）
-    </p>
-
     <div class="workbench">
       <!-- 左：表浏览 -->
       <aside class="tables">
@@ -87,7 +83,6 @@
               </select>
               <select v-model="xField"><option v-for="c in lastResult.columns" :key="c" :value="c">X：{{ colText(c) }}</option></select>
               <select v-model="yField"><option v-for="c in lastResult.columns" :key="c" :value="c">Y：{{ colText(c) }}</option></select>
-              <span class="dim">图表由实际查询结果渲染 · 坐标轴已译为中文</span>
             </div>
             <div ref="chartRef" class="chart"></div>
           </div>

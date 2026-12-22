@@ -1,0 +1,48 @@
+{
+  "trend": {
+    "linear_regression_top_absolute_coefficients": [
+      {"feature": "lag_growth_3", "coefficient": -1.567587},
+      {"feature": "lag_1", "coefficient": 0.788338},
+      {"feature": "rolling_mean_3", "coefficient": 0.212001},
+      {"feature": "lag_3", "coefficient": -0.146914},
+      {"feature": "rolling_mean_6", "coefficient": 0.115651},
+      {"feature": "lag_growth_6", "coefficient": 0.07185}
+    ],
+    "random_forest_top_importance": [
+      {"feature": "lag_1", "importance": 0.274255},
+      {"feature": "rolling_mean_3", "importance": 0.191438},
+      {"feature": "lag_2", "importance": 0.125945},
+      {"feature": "rolling_mean_6", "importance": 0.122844},
+      {"feature": "lag_3", "importance": 0.071618}
+    ]
+  },
+  "sentiment_logistic_regression": {
+    "positive_terms": [
+      {"term": "great", "coefficient": 0.876539},
+      {"term": "five", "coefficient": 0.804914},
+      {"term": "love", "coefficient": 0.583325},
+      {"term": "perfect", "coefficient": 0.560388},
+      {"term": "easy", "coefficient": 0.4633},
+      {"term": "excellent", "coefficient": 0.44506},
+      {"term": "works", "coefficient": 0.439824},
+      {"term": "good", "coefficient": 0.410589}
+    ],
+    "negative_terms": [
+      {"term": "star", "coefficient": -0.396064},
+      {"term": "poor", "coefficient": -0.328915},
+      {"term": "blurred", "coefficient": -0.316172},
+      {"term": "bogus", "coefficient": -0.315294},
+      {"term": "disappointed", "coefficient": -0.310956},
+      {"term": "crummy", "coefficient": -0.300587},
+      {"term": "waste", "coefficient": -0.300339},
+      {"term": "terrible", "coefficient": -0.266514}
+    ]
+  },
+  "kmeans": {
+    "high_reputation_stable_cluster": {
+      "above_average": ["avg_rating", "high_rating_ratio", "verified_purchase_ratio"],
+      "below_average": ["low_rating_ratio", "rating_variance", "log_avg_text_length"]
+    },
+    "interpretation": "标准化簇中心热力图用于显示每个群相对于全体商品均值的位置；中心值不代表因果效应或统计显著性。"
+  }
+}

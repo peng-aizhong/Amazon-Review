@@ -98,11 +98,12 @@ class CollectService(spark: SparkSession) {
     StructField("store", StringType), StructField("categories", StringType),
     StructField("details", StringType)))
 
-  // ---------- 流式下载（镜像优先，官方源兜底） ----------
+  // ---------- 流式下载（镜像优先；仅网络/HTTP 错误切换源，业务错误不重扫） ----------
   private def streamJsonl(path: String, label: String)(onLine: JsonNode => Unit): Unit = {
     val urls = Seq(MirrorBase + path, OfficialBase + path)
     var lastErr: Exception = null
     urls.foreach { url =>
+      var reader: java.io.BufferedReader = null
       try {
         val client = HttpClient.newBuilder()
           .connectTimeout(Duration.ofSeconds(30))
@@ -112,14 +113,22 @@ class CollectService(spark: SparkSession) {
         log(s"开始流式下载 $label（$url）...")
         val resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream())
         if (resp.statusCode() != 200)
-          throw new RuntimeException(s"HTTP ${resp.statusCode()} for $url")
-        val reader = new java.io.BufferedReader(
+          throw new java.io.IOException(s"HTTP ${resp.statusCode()} for $url")
+        reader = new java.io.BufferedReader(
           new java.io.InputStreamReader(resp.body(), StandardCharsets.UTF_8), 1 << 20)
+      } catch {
+        case e: Exception =>
+          lastErr = e
+          log(s"$label 下载失败（$url）: ${e.getMessage}，尝试下一个源...")
+          reader = null
+      }
+      if (reader != null) {
         val counter = new java.util.concurrent.atomic.AtomicLong(0)
         try {
           var line = reader.readLine()
           while (line != null) {
             if (line.nonEmpty) {
+              // 业务解析/回调错误直接抛出，不再换源从头重扫
               onLine(mapper.readTree(line))
               val n = counter.incrementAndGet()
               if (n % 500_000 == 0) log(s"$label 已处理 $n 行")
@@ -129,10 +138,6 @@ class CollectService(spark: SparkSession) {
         } finally reader.close()
         log(s"$label 扫描完成，共 ${counter.get()} 行")
         return
-      } catch {
-        case e: Exception =>
-          lastErr = e
-          log(s"$label 下载失败（$url）: ${e.getMessage}，尝试下一个源...")
       }
     }
     throw new RuntimeException(s"$label 所有数据源均失败", lastErr)
@@ -172,9 +177,12 @@ class CollectService(spark: SparkSession) {
       else math.max(0.0, ratingSqSum / count - avg * avg)
   }
 
-  /** 执行完整采集（阻塞型；由 DataController /api/collect/start 触发） */
-  def runCollection(): String = synchronized {
-    if (status == "running") return "already running"
+  /** 执行完整采集（由 DataController /api/collect/start 触发） */
+  private val running = new java.util.concurrent.atomic.AtomicBoolean(false)
+
+  def runCollection(): String = {
+    // 原子占坑：第二个请求立刻返回，不会排队阻塞
+    if (!running.compareAndSet(false, true)) return "already running"
     status = "running"
     try {
       Files.createDirectories(RawDir)
@@ -194,6 +202,16 @@ class CollectService(spark: SparkSession) {
         log("产出文件已存在，跳过采集（如需重采请先删除 data/collect/processed）")
         return "skipped: outputs already exist"
       }
+
+      // 清理上一轮半成品，避免 Append 重复写入
+      Seq("reviews_clean.parquet", "review_text_features.parquet", "user_product_edges.parquet")
+        .foreach { n =>
+          val p = ProcessedDir.resolve(n)
+          if (Files.exists(p)) {
+            log(s"清理残留输出 $n")
+            deleteRecursively(p)
+          }
+        }
 
       // ---------- 第一遍：统计每个商品的评论数 ----------
       val counts = mutable.Map.empty[String, Int]
@@ -385,9 +403,26 @@ class CollectService(spark: SparkSession) {
     } catch {
       case e: Exception =>
         status = "failed"
+        // 失败清理半成品，下次可干净重试
+        Seq("reviews_clean.parquet", "review_text_features.parquet", "user_product_edges.parquet")
+          .foreach { n =>
+            val p = ProcessedDir.resolve(n)
+            if (Files.exists(p)) deleteRecursively(p)
+          }
         log(s"采集失败: ${e.getMessage}")
         s"failed: ${e.getMessage}"
+    } finally {
+      running.set(false)
     }
+  }
+
+  private def deleteRecursively(p: java.nio.file.Path): Unit = {
+    try {
+      if (Files.isDirectory(p)) {
+        Files.list(p).forEach(deleteRecursively)
+      }
+      Files.deleteIfExists(p)
+    } catch { case _: Exception => () }
   }
 
   private def round4(d: Double): java.lang.Double =

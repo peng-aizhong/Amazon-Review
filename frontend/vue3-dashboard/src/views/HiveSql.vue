@@ -70,24 +70,24 @@
           <h3>查询结果</h3>
           <div v-if="!showChart && lastResult.rows.length" class="result-wrap">
             <table>
-              <thead><tr><th v-for="c in lastResult.columns" :key="c">{{ c }}</th></tr></thead>
+              <thead><tr><th v-for="c in lastResult.columns" :key="c" :title="c">{{ colText(c) }}</th></tr></thead>
               <tbody>
                 <tr v-for="(r, i) in lastResult.rows" :key="i">
-                  <td v-for="c in lastResult.columns" :key="c" class="mono">{{ r[c] }}</td>
+                  <td v-for="c in lastResult.columns" :key="c" class="mono">{{ valText(c, r[c]) }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <div v-if="showChart && lastResult.rows.length">
+          <div v-show="showChart && lastResult.rows.length" class="chart-wrap">
             <div class="chart-bar">
               <select v-model="chartType">
                 <option value="bar">柱状图</option>
                 <option value="line">折线图</option>
                 <option value="pie">环形图</option>
               </select>
-              <select v-model="xField"><option v-for="c in lastResult.columns" :key="c" :value="c">X: {{ c }}</option></select>
-              <select v-model="yField"><option v-for="c in lastResult.columns" :key="c" :value="c">Y: {{ c }}</option></select>
-              <span class="dim">图表由实际查询结果渲染</span>
+              <select v-model="xField"><option v-for="c in lastResult.columns" :key="c" :value="c">X：{{ colText(c) }}</option></select>
+              <select v-model="yField"><option v-for="c in lastResult.columns" :key="c" :value="c">Y：{{ colText(c) }}</option></select>
+              <span class="dim">图表由实际查询结果渲染 · 坐标轴已译为中文</span>
             </div>
             <div ref="chartRef" class="chart"></div>
           </div>
@@ -120,6 +120,7 @@
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import * as echarts from 'echarts'
 import axios from 'axios'
+import { colText, valText } from '../labels.js'
 
 const http = axios.create({ baseURL: '/api', timeout: 120000 })
 
@@ -256,6 +257,20 @@ function insertTable() {
   sql.value += `\nFROM ${currentTable.value}`
 }
 
+function pickXY(cols) {
+  if (!cols || !cols.length) return
+  // 指标列（作 Y）：计数/求和/均值/分数/占比/误差
+  const isMetric = (c) => /(^|_)(count|cnt|sum|total|num|avg|mean|score|ratio|pct|percent|mae|mape|rmse|variance|degree|len|length|frequency)$/i.test(c)
+    || /(count|cnt|sum|total|avg|mean|score|ratio|pct|mae|mape|rmse)$/i.test(c)
+  // 维度列（作 X）：名称/ID/日期/类型/等级/区间
+  const isDim = (c) => /(name|title|id$|_id$|date|month|year|ym$|type|level|bucket|method|reason|category|class|group|status|scope|period|label|user_type|purchase)/i.test(c)
+  const y = cols.find(c => isMetric(c) && !isDim(c)) || cols.find(c => isMetric(c))
+    || cols.find(c => c !== cols[0]) || cols[0]
+  const x = cols.find(c => c !== y && isDim(c)) || cols.find(c => c !== y) || cols[0]
+  xField.value = x
+  yField.value = y
+}
+
 async function execSql() {
   running.value = true
   errorMsg.value = ''
@@ -263,11 +278,10 @@ async function execSql() {
     const d = await http.post('/hive/query', { sql: sql.value }).then(r => r.data)
     const res = d.data || {}
     lastResult.value = res
-    if (res.columns && res.columns.length >= 1) {
-      xField.value = res.columns[0]
-      yField.value = res.columns[1] || res.columns[0]
-    }
+    pickXY(res.columns)
     loadHistory()
+    // 若当前在看图表，立即重画
+    if (showChart.value) await nextTick(renderChart)
   } catch (e) {
     errorMsg.value = e.response?.data?.message || e.message
     lastResult.value = null
@@ -283,22 +297,77 @@ async function loadHistory() {
 }
 
 function renderChart() {
-  if (!lastResult.value || !chartRef.value) return
-  if (!chart) chart = echarts.init(chartRef.value)
+  const el = chartRef.value
+  if (!lastResult.value || !el) return
+  // 容器可能是 v-show 切换出来的，必须重新 init 并确保有宽高
+  if (chart) {
+    try { chart.dispose() } catch (_) {}
+    chart = null
+  }
+  chart = echarts.init(el)
   const rows = lastResult.value.rows || []
-  const xs = rows.map(r => String(r[xField.value]))
+  const xName = colText(xField.value)
+  const yName = colText(yField.value)
+  const clip = (s, n = 12) => {
+    const t = String(s ?? '')
+    return t.length > n ? t.slice(0, n) + '…' : t
+  }
+  // 分类轴取值也尽量译成中文（等级/算法/类型等）
+  const xs = rows.map(r => clip(valText(xField.value, r[xField.value]), 14))
   const ys = rows.map(r => Number(r[yField.value]) || 0)
+  const isPie = chartType.value === 'pie'
   const opt = {
     backgroundColor: 'transparent',
-    grid: { left: 50, right: 20, top: 30, bottom: 50 },
-    tooltip: { trigger: 'axis' },
-    xAxis: { type: chartType.value === 'pie' ? undefined : 'category', data: xs, axisLabel: { color: '#5a6785', rotate: xs.some(x => x.length > 8) ? 45 : 0 } },
-    yAxis: { type: chartType.value === 'pie' ? undefined : 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
-    series: chartType.value === 'pie'
-      ? [{ type: 'pie', radius: ['40%', '65%'], data: xs.map((x, i) => ({ name: x, value: ys[i] })), label: { color: '#5a6785' } }]
-      : [{ type: chartType.value, data: ys, itemStyle: { color: '#4f5df0', borderRadius: [6, 6, 0, 0] }, smooth: chartType.value === 'line', areaStyle: chartType.value === 'line' ? { color: 'rgba(79,93,240,0.08)' } : undefined, barWidth: 32 }]
+    animation: true,
+    title: {
+      text: isPie ? `${yName}（按${xName}）` : `${yName} · ${xName}`,
+      left: 'center', top: 4,
+      textStyle: { color: '#334155', fontSize: 13, fontWeight: 600 }
+    },
+    grid: { left: 64, right: 24, top: 52, bottom: 72, containLabel: true },
+    tooltip: {
+      trigger: isPie ? 'item' : 'axis',
+      formatter: isPie ? undefined : (ps) => {
+        const p = ps[0]
+        return `${xName}：<b>${p.name}</b><br/>${yName}：<b>${p.value}</b>`
+      }
+    },
+    xAxis: isPie ? undefined : {
+      type: 'category', name: xName, data: xs,
+      nameTextStyle: { color: '#5a6785' },
+      axisLabel: {
+        color: '#5a6785',
+        interval: xs.length > 12 ? 'auto' : 0,
+        rotate: xs.some(x => String(x).length > 6) ? 40 : 0,
+        hideOverlap: true
+      },
+      axisTick: { alignWithLabel: true }
+    },
+    yAxis: isPie ? undefined : {
+      type: 'value', name: yName,
+      nameTextStyle: { color: '#5a6785' },
+      axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } }
+    },
+    series: isPie
+      ? [{
+          type: 'pie', name: yName, radius: ['38%', '62%'],
+          data: xs.map((x, i) => ({ name: x, value: ys[i] })),
+          label: { color: '#5a6785', formatter: '{b}: {c}' },
+          itemStyle: { borderRadius: 6, borderColor: '#fff', borderWidth: 2 }
+        }]
+      : [{
+          name: yName, type: chartType.value, data: ys,
+          itemStyle: { color: '#4f5df0', borderRadius: [6, 6, 0, 0] },
+          smooth: chartType.value === 'line',
+          areaStyle: chartType.value === 'line' ? { color: 'rgba(79,93,240,0.08)' } : undefined,
+          barMaxWidth: 42,
+          showSymbol: chartType.value === 'line'
+        }]
   }
   chart.setOption(opt, true)
+  // 等布局稳定后再校正尺寸，防止容器宽高为 0
+  requestAnimationFrame(() => { try { chart && chart.resize() } catch (_) {} })
+  setTimeout(() => { try { chart && chart.resize() } catch (_) {} }, 80)
 }
 
 watch([showChart, chartType, xField, yField, lastResult], () => {

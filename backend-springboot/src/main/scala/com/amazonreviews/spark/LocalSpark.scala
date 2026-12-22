@@ -14,6 +14,7 @@ object LocalSpark {
       .config("spark.hadoop.fs.defaultFS", "hdfs://namenode:9000")
       .config("spark.hadoop.dfs.client.use.datanode.hostname", "true")
       .config("spark.sql.shuffle.partitions", "8")
+      .config("spark.local.dir", "D:\\AmazonReviews\\data\\spark-tmp")
       .config("spark.driver.host", "localhost")
       .config("spark.ui.enabled", "false")
       .config("spark.sql.session.timeZone", "UTC")

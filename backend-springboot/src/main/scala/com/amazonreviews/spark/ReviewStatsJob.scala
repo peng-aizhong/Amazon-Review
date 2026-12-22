@@ -179,6 +179,7 @@ object ReviewStatsJob {
 
     val dailyActive = reviews.groupBy($"review_date")
       .agg(count(lit(1)).as("review_count"))
+      // 仅活跃（有评论）日期的日均评论数，非自然日
       .agg(avg("review_count").as("avg_daily_reviews"),
         max("review_count").as("max_daily_reviews"),
         min("review_count").as("min_daily_reviews"))

@@ -28,7 +28,15 @@ object ProductRiskJob {
     val anomBatch = latestBatch("review_anomaly_results")
     val dupBatch = latestBatch("duplicate_review_pairs")
     val userBatch = latestBatch("user_anomaly_results")
-    JobUtils.log(s"[risk] latest batches anom=$anomBatch dup=$dupBatch user=$userBatch")
+    // 快照一致性：三路批次都存在，且时间戳接近（同一天内）才视为同轮
+    val stamps = Seq(anomBatch, dupBatch, userBatch).flatten
+      .flatMap(b => """\d{10,}""".r.findFirstIn(b).map(_.toLong))
+    val spanOk = stamps.size >= 3 && (stamps.max - stamps.min) < 24L * 3600 * 1000
+    if (!spanOk) {
+      JobUtils.log(s"[risk] WARN upstream batches not same snapshot: anom=$anomBatch dup=$dupBatch user=$userBatch")
+    } else {
+      JobUtils.log(s"[risk] upstream snapshot consistent: $anomBatch / $dupBatch / $userBatch")
+    }
 
     val prodFeat = spark.table("v_product_features").select(
       col("parent_asin"), col("review_count"), col("avg_rating"),

@@ -21,13 +21,15 @@ object ReplayProducer {
   val Bootstrap: String = "localhost:9092"
 
   def run(spark: SparkSession, ratePerSec: Int = 2000, maxMessages: Int = 500000): String = {
+    require(ratePerSec > 0, "ratePerSec must be > 0")
+    require(maxMessages > 0, "maxMessages must be > 0")
     spark.sql("USE amazon_reviews")
-    val rows = spark.sql(
-      """SELECT user_id, parent_asin, rating, text, title, timestamp,
+    // 分批迭代，避免一次 collect 全部进 Driver
+    val rowIter = spark.sql(
+      s"""SELECT user_id, parent_asin, rating, text, title, timestamp,
         |  helpful_vote, verified_purchase, review_date
-        |FROM reviews ORDER BY timestamp LIMIT $maxMessages""".stripMargin
-        .replace("$maxMessages", maxMessages.toString))
-      .collect()
+        |FROM reviews ORDER BY timestamp LIMIT $maxMessages""".stripMargin)
+      .toLocalIterator()
 
     val props = new Properties()
     props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, Bootstrap)
@@ -35,16 +37,20 @@ object ReplayProducer {
       "org.apache.kafka.common.serialization.StringSerializer")
     props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
       "org.apache.kafka.common.serialization.StringSerializer")
-    props.put(ProducerConfig.ACKS_CONFIG, "1")
+    props.put(ProducerConfig.ACKS_CONFIG, "all")
+    props.put(ProducerConfig.RETRIES_CONFIG, "3")
+    props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
     props.put(ProducerConfig.LINGER_MS_CONFIG, "50")
     val producer = new KafkaProducer[String, String](props)
     val mapper = new ObjectMapper()
 
     var sent = 0
+    var sendFail = 0
     var batchStart = System.currentTimeMillis()
     val start = System.currentTimeMillis()
     try {
-      rows.foreach { r =>
+      while (rowIter.hasNext) {
+        val r = rowIter.next()
         val obj = mapper.createObjectNode()
         obj.put("user_id", r.getAs[String]("user_id"))
         obj.put("parent_asin", r.getAs[String]("parent_asin"))
@@ -59,7 +65,14 @@ object ReplayProducer {
         obj.put("verified_purchase", r.getAs[Boolean]("verified_purchase"))
         obj.put("review_date", r.getAs[String]("review_date"))
         val key = r.getAs[String]("parent_asin")
-        producer.send(new ProducerRecord[String, String](Topic, key, mapper.writeValueAsString(obj)))
+        val record = new ProducerRecord[String, String](Topic, key, mapper.writeValueAsString(obj))
+        producer.send(record, new org.apache.kafka.clients.producer.Callback {
+          override def onCompletion(
+              metadata: org.apache.kafka.clients.producer.RecordMetadata,
+              exception: Exception): Unit = {
+            if (exception != null) sendFail += 1
+          }
+        })
         sent += 1
         // 按批次限速：每 ratePerSec 条约 1 秒
         if (sent % ratePerSec == 0) {
@@ -74,7 +87,7 @@ object ReplayProducer {
     } finally producer.close()
 
     val secs = (System.currentTimeMillis() - start) / 1000.0
-    s"replay done: sent=$sent to $Topic in ${secs}s (~${(sent / math.max(secs, 0.001)).toInt}/s)"
+    s"replay done: sent=$sent fail=$sendFail to $Topic in ${secs}s (~${(sent / math.max(secs, 0.001)).toInt}/s)"
   }
 
   def main(args: Array[String]): Unit = {

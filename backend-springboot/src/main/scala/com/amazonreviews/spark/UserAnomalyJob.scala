@@ -67,7 +67,7 @@ object UserAnomalyJob {
     val ratingPattern = least(
       abs(col("avg_rating") - 3.0) / 2.0 * (lit(1.0) - least(col("rating_variance"), lit(1.0))),
       lit(1.0))
-    // 活跃度仅作画像，不再直接当风险（高活跃≠异常）
+    // 活跃度作为低权重辅助指标（10%），不单独构成风险
     val activityScore = least(pctScore("product_count") * 0.5 + pctScore("n_reviews") * 0.5, lit(1.0))
 
     val scored = base

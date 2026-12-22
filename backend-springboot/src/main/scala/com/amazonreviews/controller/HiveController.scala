@@ -188,19 +188,21 @@ class HiveController(spark: SparkSession, hive: HiveService) {
     } else t
   }
 
-  /** 强制 LIMIT：无 LIMIT 注入；用户 LIMIT>1000 则压到 1000 */
+  /** 强制 LIMIT：取**最外层**（最后一个）LIMIT；无则注入，过大则压到 1000 */
   private def injectLimit(clean: String): String = {
     val upper = clean.toUpperCase
     val head = upper.split("\\s+").headOption.getOrElse("")
-    if (head == "SHOW" || head == "DESCRIBE" || head == "DESC" || head == "EXPLAIN") return clean
+    if (head == "SHOW" || head == "DESCRIBE" || head == "DESC") return clean
+    if (head == "EXPLAIN") return clean // EXPLAIN 只返回计划，不取数
     val limRx = """(?i)\bLIMIT\s+(\d+)""".r
-    limRx.findFirstMatchIn(clean) match {
+    val matches = limRx.findAllMatchIn(clean).toList
+    matches.lastOption match {
       case Some(m) =>
         val n = m.group(1).toInt
         if (n <= MaxRows) clean
         else clean.substring(0, m.start) + s"LIMIT $MaxRows"
       case None =>
-        if (head == "SELECT") s"$clean LIMIT $MaxRows"
+        if (head == "SELECT" || head == "WITH") s"$clean LIMIT $MaxRows"
         else s"SELECT * FROM ($clean) __hive_workbench_t LIMIT $MaxRows"
     }
   }

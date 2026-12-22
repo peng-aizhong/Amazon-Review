@@ -62,11 +62,8 @@ object DuplicateReviewJob {
       .select(col("user_id"), col("parent_asin"), col("timestamp"),
         col("text_sha1"), col("text_length"))
 
-    val base = reviews.join(textFeat, Seq("user_id", "parent_asin", "timestamp"))
-      // 加运行内序号，避免同键毫秒级重复导致 review_id 冲突
-      .withColumn("rn", monotonically_increasing_id())
-      .withColumn("review_id", sha2(concat_ws("||",
-        col("user_id"), col("parent_asin"), col("timestamp"), col("rn")), 256))
+    val base = JobUtils.ensureReviewId(
+        reviews.join(textFeat, Seq("user_id", "parent_asin", "timestamp")))
 
     // ---------- 算法一：SHA1 完全重复（lead 配对，避免 first/last 自配对） ----------
     val exactDup = base.groupBy(col("text_sha1"))
@@ -96,7 +93,8 @@ object DuplicateReviewJob {
         col("timestamp").as("timestamp_1"), col("next_ts").as("timestamp_2"),
         col("text").as("text_1"), col("next_text").as("text_2"),
         lit(1.0).as("similarity"), lit("sha1").as("similarity_method"))
-      .limit(20000)
+      // 不截断：全量精确重复对（正式实验口径）
+      .limit(500000)
 
     // ---------- 算法二：SimHash 分段 LSH 候选 + 汉明距离 ----------
     val simUdf = udf((s: String) => simhash(s))
@@ -109,7 +107,7 @@ object DuplicateReviewJob {
       .withColumn("simhash", simUdf(col("text")))
       .withColumn("bands", bandUdf(col("simhash")))
       .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("simhash"), col("bands"))
-      .limit(80000)
+      // 全量参与候选（此前 limit(80000) 会漏掉大量近重复）
       .cache()
 
     // 4×16bit 分段：同 band 的评论对进入候选（覆盖非时间相邻）
@@ -133,7 +131,7 @@ object DuplicateReviewJob {
         col("t1").as("timestamp_1"), col("t2").as("timestamp_2"),
         col("x1").as("text_1"), col("x2").as("text_2"),
         col("sim").as("similarity"), lit("simhash").as("similarity_method"))
-    val simPairs = bandPairs.distinct().limit(20000)
+    val simPairs = bandPairs.distinct().limit(500000) // 全量候选对
 
     // ---------- 算法三：MinHash 近重复 ----------
     // 思路：MinHash 签名只负责「找候选」，最终相似度用真实词袋 Jaccard 计算，
@@ -169,7 +167,7 @@ object DuplicateReviewJob {
     val mhBase = base
       .filter(col("text_length") >= 30)
       .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"))
-      .limit(60000)
+      // 全量参与 MinHash 候选
       .withColumn("tokens", tokensUdf(col("text")))
       .withColumn("sig", minhashUdf(col("tokens")))
       .withColumn("bands", bandsUdf(col("sig")))
@@ -192,7 +190,7 @@ object DuplicateReviewJob {
         col("t1").as("timestamp_1"), col("t2").as("timestamp_2"),
         col("x1").as("text_1"), col("x2").as("text_2"),
         col("sim").as("similarity"), lit("minhash").as("similarity_method"))
-      .distinct().limit(50000)
+      .distinct().limit(500000)
 
     // 合并三路 pairs（过滤自配对）
     val allPairs = exactPairs.union(simPairs).union(lshPairs)
@@ -242,7 +240,7 @@ object DuplicateReviewJob {
       .select(col("group_id"), col("review_count"), col("user_count"), col("product_count"),
         round(coalesce(col("average_similarity"), lit(0.0)), 4).as("average_similarity"),
         col("first_timestamp"), col("last_timestamp"), lit(bid).as("batch_id"))
-      .limit(50000)
+      .limit(200000)
     JobUtils.saveAsHive(groups, "duplicate_review_groups", bid)
 
     s"exp3 done: pairs/groups (connected_components=$rootIds), batch=$bid"

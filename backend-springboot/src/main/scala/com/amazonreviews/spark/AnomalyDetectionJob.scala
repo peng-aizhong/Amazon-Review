@@ -122,10 +122,17 @@ object AnomalyDetectionJob {
     val bid = JobUtils.batchId("exp2")
 
     // ---------- 构建特征宽表 ----------
-    val reviews = spark.table("reviews")
+    val reviewsRaw = spark.table("reviews")
     // 去重：review_text_features 存在重复 join 键，会导致结果行数超过 50 万
-    val textFeat = spark.table("review_text_features")
+    val textFeatRaw = spark.table("review_text_features")
       .dropDuplicates(Seq("user_id", "parent_asin", "timestamp"))
+    // 统一 review_id（采集阶段有则用，无则确定性生成），后续输出与关联均以此为准
+    val reviews = JobUtils.ensureReviewId(reviewsRaw)
+    val textFeat = JobUtils.ensureReviewId(textFeatRaw)
+    val joinKeys =
+      if (reviews.columns.contains("review_id") && textFeat.columns.contains("review_id"))
+        Seq("review_id")
+      else Seq("user_id", "parent_asin", "timestamp")
     val userFeat = spark.table("v_user_features").select(
       col("user_id"), col("review_count").as("user_review_count"))
       .dropDuplicates(Seq("user_id"))
@@ -134,10 +141,11 @@ object AnomalyDetectionJob {
       .dropDuplicates(Seq("parent_asin"))
 
     val feats = reviews.as("r")
-      .join(textFeat.as("t"), Seq("user_id", "parent_asin", "timestamp"))
+      .join(textFeat.as("t"), joinKeys)
       .join(userFeat, Seq("user_id"))
       .join(prodFeat, Seq("parent_asin"))
       .select(
+        col("review_id"),
         col("user_id"), col("parent_asin"), col("rating"), col("review_date"),
         col("timestamp"), col("text"), col("title"),
         col("text_length").cast("double"), col("title_length").cast("double"),
@@ -197,14 +205,6 @@ object AnomalyDetectionJob {
       .withColumn("z_text", abs(col("zscore_text_length")))
       .withColumn("z_title", abs(col("zscore_title_length")))
       .withColumn("z_upper", abs(col("zscore_uppercase_ratio")))
-      .withColumn("anomaly_reason",
-        concat_ws("|",
-          when(col("z_text") > 3, lit("text_length_zscore")),
-          when(col("z_title") > 3, lit("title_length_zscore")),
-          when(col("z_upper") > 3, lit("uppercase_ratio_zscore")),
-          when(col("anomaly_score") > 0.62, lit("isolation_forest")),
-          when(col("exclamation_count") > 5, lit("exclamation_burst"))
-        ))
       .withColumn("batch_id", lit(bid))
 
     // 分数分布校验（不能全 0/全 1/全相同）
@@ -217,32 +217,33 @@ object AnomalyDetectionJob {
       f"max=${scoreStat.getDouble(1)}%.4f avg=${scoreStat.getDouble(2)}%.4f " +
       f"sd=${scoreStat.getDouble(3)}%.4f")
 
-    // 按分数分位数划等级（避免固定阈值导致全部落入同一档）
+    // 按分数分位数划等级（相对风险分层，不是欺诈概率）
     val q = scored.stat.approxQuantile("anomaly_score", Array(0.85, 0.95), 0.01)
     val (med, high) = (q(0), q(1))
+    // 口径统一：isolation_forest 原因与 medium/high 等级共用同一分位阈值
     val scoredLvl = scored
-      .withColumn("anomaly_level", when(col("anomaly_score") >= high, lit("high"))
-        .when(col("anomaly_score") >= med, lit("medium"))
+      .withColumn("anomaly_reason",
+        concat_ws("|",
+          when(col("z_text") > 3, lit("text_length_zscore")),
+          when(col("z_title") > 3, lit("title_length_zscore")),
+          when(col("z_upper") > 3, lit("uppercase_ratio_zscore")),
+          when(col("anomaly_score") >= lit(med), lit("isolation_forest")),
+          when(col("exclamation_count") > 5, lit("exclamation_burst"))
+        ))
+      .withColumn("anomaly_level", when(col("anomaly_score") >= lit(high), lit("high"))
+        .when(col("anomaly_score") >= lit(med), lit("medium"))
         .when(col("anomaly_score") >= lit(0.60), lit("low"))
         .otherwise(lit("normal")))
       .select(
+        col("review_id"),
         col("user_id"), col("parent_asin"), col("rating"), col("review_date"),
         col("timestamp"),
         col("anomaly_score"), col("zscore_text_length"), col("zscore_title_length"),
         col("zscore_uppercase_ratio"), col("anomaly_reason"), col("anomaly_level"),
         col("batch_id"))
 
-    // 唯一 review_id：哈希 + 序号（源数据存在完全重复评论行）
+    // review_id 沿用统一入口生成的 ID，不再此处重新生成
     val out = scoredLvl
-      .withColumn("rn", monotonically_increasing_id())
-      .withColumn("review_id", sha2(concat_ws("||",
-        col("user_id"), col("parent_asin"), col("timestamp"), col("rating"),
-        col("zscore_text_length"), col("rn")), 256))
-      .select(
-        col("review_id"), col("user_id"), col("parent_asin"), col("rating"),
-        col("review_date"), col("anomaly_score"), col("zscore_text_length"),
-        col("zscore_title_length"), col("zscore_uppercase_ratio"),
-        col("anomaly_reason"), col("anomaly_level"), col("batch_id"))
 
     JobUtils.saveAsHive(out, "review_anomaly_results", bid)
     s"exp2 done: review_anomaly_results, batch=$bid"

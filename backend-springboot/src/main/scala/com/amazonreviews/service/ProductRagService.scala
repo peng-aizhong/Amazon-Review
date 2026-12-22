@@ -157,15 +157,27 @@ class ProductRagService(hive: HiveService) {
       fields.elements().asScala.find(_.path("id").asText() == id)
         .map(_.path("value").asText("")).getOrElse("")
 
+    val level = fieldValue("F1")
+    val levelZh = level match {
+      case "high" => "高风险"
+      case "medium" => "中风险"
+      case "low" => "低风险"
+      case "" => "未分级"
+      case other => other
+    }
+    val reviewCount = scala.util.Try(fieldValue("F9").toInt).getOrElse(-1)
+
     val fieldText =
-      s"这个商品目前被系统列为高风险，综合风险分为${fieldValue("F2")}。" +
-        "这里的“高风险”是相对风险分级，不代表商品一定有故障，也不代表评论已经证实造假。"
+      s"这个商品目前被系统列为$levelZh，综合风险分为${fieldValue("F2")}。" +
+        "这里的风险等级是相对风险分级，不代表商品一定有故障，也不代表评论已经证实造假。"
     val sampleText =
-      s"首先要注意，它只有${fieldValue("F9")}条评论，样本很少，任何一条评论都会明显改变比例，因此结果只能作为人工复核线索。"
+      if (reviewCount >= 0 && reviewCount < 10)
+        s"首先要注意，它只有${reviewCount}条评论，样本很少，任何一条评论都会明显改变比例，因此结果只能作为人工复核线索。"
+      else ""
     val metricText =
       s"具体来看，低评分占比为${fieldValue("F3")}，被异常规则标记的评论占比为${fieldValue("F4")}，" +
         s"涉及重复候选的评论占比为${fieldValue("F5")}；风险用户占比为${fieldValue("F6")}，" +
-        s"评论集中爆发程度为${fieldValue("F7")}，暂未显示明显突增。"
+        s"评论集中爆发程度为${fieldValue("F7")}。"
     val rawReason = fieldValue("F8")
     val reasonZh = rawReason
       .replace("high_anomaly_ratio", "异常评论偏多")
@@ -183,9 +195,10 @@ class ProductRagService(hive: HiveService) {
         val last = reviews.get(reviews.size() - 1)
         s"从原始评论看，其中一条${first.path("rating").asText()}星评论提到：“${first.path("value").asText("").take(120)}”；" +
           s"另一条${last.path("rating").asText()}星评论写道：“${last.path("value").asText("").take(90)}”。" +
-          "两条评论的评分和内容差异较大，这也是评分波动较大的原因。"
+          "以上仅是代表性摘录，不能据此断定评分波动的具体成因。"
       } else "当前没有可供引用的原始评论。"
-    fieldText + sampleText + "\n\n" + metricText + reasonText + "\n\n" + reviewText +
+    fieldText + sampleText + (if (sampleText.nonEmpty) "\n\n" else "") +
+      metricText + reasonText + "\n\n" + reviewText +
       "\n\n因此，这个商品适合进入人工复核。现有证据不足以确认具体故障类型、虚假评论或因果关系。"
   }
 

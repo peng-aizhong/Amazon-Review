@@ -44,6 +44,9 @@ object ModelExplainabilityJob {
         col("kv.value").as("value")
       )
 
+    // 注意：这里用全局总体标准差（stddev_pop）重算标准化中心，
+    // 与 KMeans 训练时 Spark MLlib StandardScaler 的参数可能存在细微差异，
+    // 页面展示值应视为近似解释，不是训练时精确使用的标准化中心。
     val globalStats = longRows
       .groupBy(col("feature"))
       .agg(

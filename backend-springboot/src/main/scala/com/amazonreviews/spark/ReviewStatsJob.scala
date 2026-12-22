@@ -180,19 +180,19 @@ object ReviewStatsJob {
     val dailyActive = reviews.groupBy($"review_date")
       .agg(count(lit(1)).as("review_count"))
       // 仅活跃（有评论）日期的日均评论数，非自然日
-      .agg(avg("review_count").as("avg_daily_reviews"),
-        max("review_count").as("max_daily_reviews"),
-        min("review_count").as("min_daily_reviews"))
+      .agg(avg("review_count").as("avg_active_day_reviews"),
+        max("review_count").as("max_active_day_reviews"),
+        min("review_count").as("min_active_day_reviews"))
       .select(lit("daily").as("granularity"), lit("activity").as("period"),
         lit(null).cast("bigint").as("review_count"),
         lit(null).cast("double").as("avg_rating"),
         lit(null).cast("double").as("low_rating_ratio"),
-        $"avg_daily_reviews", $"max_daily_reviews", $"min_daily_reviews")
+        $"avg_active_day_reviews", $"max_active_day_reviews", $"min_active_day_reviews")
 
     val timeOut = yearly.select($"granularity", $"period", $"review_count", $"avg_rating", $"low_rating_ratio",
-        lit(null).cast("double").as("avg_daily_reviews"),
-        lit(null).cast("bigint").as("max_daily_reviews"),
-        lit(null).cast("bigint").as("min_daily_reviews"))
+        lit(null).cast("double").as("avg_active_day_reviews"),
+        lit(null).cast("bigint").as("max_active_day_reviews"),
+        lit(null).cast("bigint").as("min_active_day_reviews"))
       .union(monthly.select($"granularity", $"period", $"review_count", $"avg_rating", $"low_rating_ratio",
         lit(null).cast("double"), lit(null).cast("bigint"), lit(null).cast("bigint")))
       .union(dailyActive)

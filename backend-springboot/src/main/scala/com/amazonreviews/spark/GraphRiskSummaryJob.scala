@@ -54,9 +54,10 @@ object GraphRiskSummaryJob {
     val riskByDegree = base
       .withColumn(
         "deg_bucket",
-        when(col("degree") <= 1, lit("A 只评1次"))
-          .when(col("degree") <= 3, lit("B 评2-3次"))
-          .otherwise(lit("C 评4次+"))
+        // degree 是图中关联商品节点数（不是评论条数），命名与口径一致
+        when(col("degree") <= 1, lit("A 关联1个商品"))
+          .when(col("degree") <= 3, lit("B 关联2-3个商品"))
+          .otherwise(lit("C 关联4个及以上商品"))
       )
       .groupBy(col("deg_bucket"))
       .agg(

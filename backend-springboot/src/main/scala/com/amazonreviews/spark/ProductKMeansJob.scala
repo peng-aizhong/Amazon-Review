@@ -193,6 +193,7 @@ object ProductKMeansJob {
     }.getAs[Int]("cluster_id")
 
     var labels = Map.empty[Int, String]
+    // 标签为基于簇画像启发式命名（解释性名称），不是 KMeans 自动识别的真实质量/风险类别
     labels += highRiskId -> "高负面反馈群"
     if (!labels.contains(highQualityId)) labels += highQualityId -> "高口碑稳定群"
     if (!labels.contains(highVolumeId)) labels += highVolumeId -> "高评论规模群"
@@ -209,9 +210,11 @@ object ProductKMeansJob {
     val profiles = rawProfiles
       .join(labelDf, Seq("cluster_id"), "left")
       .withColumn("batch_id", lit(bid))
+      .withColumn("label_basis", lit("heuristic_from_cluster_profile"))
       .select(
         col("cluster_id"),
         col("cluster_label"),
+        col("label_basis"),
         col("product_count"),
         col("avg_review_count"),
         col("avg_rating"),

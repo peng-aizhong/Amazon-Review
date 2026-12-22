@@ -49,7 +49,7 @@ class JobsController(spark: SparkSession) {
     val fn = Jobs.getOrElse(job, return ApiResponse.err(404,
       s"unknown job=$job, allowed=${Jobs.keys.mkString(",")}"))
     // compute 原子转换：QUEUED 占坑，完成后才能再次提交
-    val placeholder = new java.util.HashMap[String, String](
+    val placeholder = new java.util.concurrent.ConcurrentHashMap[String, String](
       java.util.Map.of("status", "QUEUED", "progress", "queued", "result", ""))
     val rejected = new java.util.concurrent.atomic.AtomicReference[String]()
     status.compute(job, (_: String, old: java.util.Map[String, String]) => {

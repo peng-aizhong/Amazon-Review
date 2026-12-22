@@ -12,10 +12,11 @@ object JobUtils {
   val AnalysisRoot: String = "hdfs://namenode:9000/amazon-reviews/analysis"
 
   /** 写 Parquet 到 HDFS 并注册/覆盖 Hive 外部表（显式 schema，避免 infer 失败） */
-  def saveAsHive(df: DataFrame, tableName: String, batchId: String): Long = {
+  def saveAsHive(df: DataFrame, tableName: String, batchId: String, partitions: Int = 2): Long = {
     val spark = df.sparkSession
     val path = s"$AnalysisRoot/$tableName"
-    df.coalesce(1).write.mode(SaveMode.Overwrite).parquet(path)
+    val nParts = math.max(1, math.min(partitions, 8))
+    df.coalesce(nParts).write.mode(SaveMode.Overwrite).parquet(path)
     spark.sql(s"DROP TABLE IF EXISTS amazon_reviews.$tableName")
     val cols = df.schema.fields.map(f => s"`${f.name}` ${f.dataType.simpleString}").mkString(", ")
     spark.sql(

@@ -35,15 +35,21 @@ object ProductTrendJob {
       .groupBy(col("parent_asin"), col("month"))
       .agg(sum(col("review_count")).as("monthly_review_count"))
 
+    // 按商品自身最早～最晚月份补齐（不是全局月份网格）
     val monthRange = monthly.select(col("month")).distinct().orderBy(col("month"))
       .collect().map(_.getString(0))
-    val prodList = monthly.select(col("parent_asin")).distinct().collect().map(_.getString(0))
-    JobUtils.log(s"[trend] products=${prodList.length} months=${monthRange.length}")
+    val prodRange = monthly.groupBy(col("parent_asin"))
+      .agg(min(col("month")).as("start_month"), max(col("month")).as("end_month"))
+      .collect()
+      .map(r => (r.getString(0), r.getString(1), r.getString(2)))
+    JobUtils.log(s"[trend] products=${prodRange.length} global_months=${monthRange.length}")
 
-    // 稀疏商品月度序列（用 explode 完整月份网格）
-    val monthsDf = spark.createDataset(monthRange.toSeq).toDF("month")
-    val prodsDf = spark.createDataset(prodList.toSeq).toDF("parent_asin")
-    val grid = prodsDf.crossJoin(monthsDf)
+    val fillRows = scala.collection.mutable.ArrayBuffer.empty[(String, String)]
+    prodRange.foreach { case (asin, s, e) =>
+      val months = monthRange.filter(m => m >= s && m <= e)
+      months.foreach(m => fillRows += ((asin, m)))
+    }
+    val grid = spark.createDataset(fillRows.toSeq).toDF("parent_asin", "month")
     val filled = grid.join(monthly, Seq("parent_asin", "month"), "left")
       .na.fill(0.0, Seq("monthly_review_count"))
       .withColumn("has_reviews", when(col("monthly_review_count") > 0, 1).otherwise(0))
@@ -199,7 +205,7 @@ object ProductTrendJob {
       // 安全计算下一月：格式不是 YYYY-MM 则回退 last_month
       .withColumn("target_month",
         when(col("last_month").rlike("^\\d{4}-\\d{2}$"),
-          date_format(add_months(to_date(concat(col("last_month"), lit("-01")), "yyyy-MM"), 1), "yyyy-MM"))
+          date_format(add_months(to_date(concat(col("last_month"), lit("-01")), "yyyy-MM-dd"), 1), "yyyy-MM"))
           .otherwise(col("last_month")))
 
     val historicalOut = preds

@@ -16,7 +16,8 @@ import org.springframework.web.bind.annotation._
 @RequestMapping(Array("/api/jobs"))
 class JobsController(spark: SparkSession) {
 
-  private val pool = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory {
+  // 固定 2 并发：可同时跑两个 Spark 作业，避免误显示 RUNNING 实际排队
+  private val pool = Executors.newFixedThreadPool(2, new java.util.concurrent.ThreadFactory {
     private val n = new AtomicInteger(0)
     override def newThread(r: Runnable): Thread = {
       val t = new Thread(r, s"exp-job-${n.incrementAndGet()}")
@@ -42,15 +43,17 @@ class JobsController(spark: SparkSession) {
   def runJob(@RequestParam(name = "job") job: String): String = {
     val fn = Jobs.getOrElse(job, return ApiResponse.err(404,
       s"unknown job=$job, allowed=${Jobs.keys.mkString(",")}"))
-    if (status.containsKey(job) && "RUNNING" == status.get(job).get("status")) {
-      return ApiResponse.err(409, s"job $job already running")
+    val cur = status.get(job)
+    if (cur != null && (cur.get("status") == "RUNNING" || cur.get("status") == "QUEUED")) {
+      return ApiResponse.err(409, s"job $job already ${cur.get("status")}")
     }
     status.put(job, new java.util.HashMap[String, String](
-      java.util.Map.of("status", "RUNNING", "progress", "started", "result", "")))
+      java.util.Map.of("status", "QUEUED", "progress", "queued", "result", "")))
     pool.submit(new Runnable {
       override def run(): Unit = {
         val st = status.get(job)
         try {
+          st.put("status", "RUNNING")
           st.put("progress", "running")
           val r = fn(spark)
           st.put("status", "SUCCESS")
@@ -64,7 +67,7 @@ class JobsController(spark: SparkSession) {
         }
       }
     })
-    ApiResponse.ok(ApiResponse.obj(("job", ApiResponse.str(job)), ("status", "\"RUNNING\"")))
+    ApiResponse.ok(ApiResponse.obj(("job", ApiResponse.str(job)), ("status", "\"QUEUED\"")))
   }
 
   @GetMapping(Array("/status"))

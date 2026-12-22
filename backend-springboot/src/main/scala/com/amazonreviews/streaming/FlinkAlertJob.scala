@@ -65,8 +65,12 @@ object FlinkAlertJob {
       WatermarkStrategy.forBoundedOutOfOrderness[String](Duration.ofSeconds(5))
         .withTimestampAssigner(new SerializableTimestampAssigner[String] {
           override def extractTimestamp(e: String, recTs: Long): Long = {
-            try mapper.readTree(e).path("timestamp").asLong()
-            catch { case _: Exception => System.currentTimeMillis() }
+            try {
+              val n = mapper.readTree(e)
+              // 优先演示事件时间（连续），否则原始时间戳
+              if (n.hasNonNull("event_timestamp")) n.path("event_timestamp").asLong()
+              else n.path("timestamp").asLong()
+            } catch { case _: Exception => System.currentTimeMillis() }
           }
         }),
       "kafka-reviews")

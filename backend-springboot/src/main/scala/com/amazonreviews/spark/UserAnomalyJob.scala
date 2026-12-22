@@ -29,14 +29,15 @@ object UserAnomalyJob {
     val gaps = reviews
       .withColumn("prev_ts", lag(col("timestamp"), 1).over(w))
       .withColumn("gap_hours",
-        when(col("prev_ts").isNull, lit(0.0))
+        when(col("prev_ts").isNull, lit(null).cast("double"))
           .otherwise((col("timestamp") - col("prev_ts")) / 3600000.0))
       .groupBy(col("user_id"))
       .agg(
         avg(col("gap_hours")).as("avg_interval_hours"),
         expr("percentile_approx(gap_hours, 0.5)").as("median_interval_hours"),
-        sum(when(col("gap_hours") < 1.0, 1).otherwise(0)).as("short_interval_count"),
-        sum(when(col("gap_hours") < 24.0, 1).otherwise(0)).as("burst_24h_count"),
+        // 首条没有间隔，不计入短间隔统计
+        sum(when(col("gap_hours").isNotNull && col("gap_hours") < 1.0, 1).otherwise(0)).as("short_interval_count"),
+        sum(when(col("gap_hours").isNotNull && col("gap_hours") < 24.0, 1).otherwise(0)).as("burst_24h_count"),
         countDistinct(col("parent_asin")).as("product_count"),
         count(lit(1)).as("n_reviews"))
       .na.fill(0.0)

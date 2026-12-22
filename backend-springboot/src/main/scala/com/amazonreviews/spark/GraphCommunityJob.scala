@@ -22,7 +22,7 @@ object GraphCommunityJob {
   def louvain(g: Graph[Long, Double], maxPasses: Int = 12): Graph[Long, Double] = {
     val m = g.edges.map(_.attr).sum()
     if (m == 0.0) return g
-    val m2 = m * 2.0 // 2m（无向边只存一次时的正确公式）
+    val m2 = m * 2.0 // 2m
 
     var current = g
     for (pass <- 0 until maxPasses) {
@@ -58,19 +58,25 @@ object GraphCommunityJob {
       val moved = current.vertices.leftOuterJoin(neighByComm).map { case (id, (comm, neighOpt)) =>
         val k = degreesB.value.getOrElse(id, 0.0)
         val ownComm = comm
-        var bestComm = ownComm
-        var bestGain = 0.0
-        neighOpt.foreach { neighMap =>
-          neighMap.foreach { case (nComm, weight) =>
-            if (nComm != ownComm) {
-              val nStrength = commB.value.getOrElse(nComm, 0.0)
-              val gain = weight - (k * nStrength / m2)
-              if (gain > bestGain) {
-                bestGain = gain
-                bestComm = nComm
-              }
-            }
+        val neighMap = neighOpt.getOrElse(Map.empty[Long, Double])
+        val wOwn = neighMap.getOrElse(ownComm, 0.0)
+        val sA = commB.value.getOrElse(ownComm, 0.0) - k
+        // 先按「连接权重最大」的邻居社区作为候选（稳定、避免全体并入一个社区）
+        var cand = ownComm
+        var candW = -1.0
+        neighMap.foreach { case (c, w) =>
+          if (w > candW || (w == candW && c < cand)) {
+            candW = w
+            cand = c
           }
+        }
+        var bestComm = ownComm
+        if (cand != ownComm) {
+          val wB = neighMap.getOrElse(cand, 0.0)
+          val sB = commB.value.getOrElse(cand, 0.0)
+          // 标准 Louvain 增益：ΔQ = (k_i→B - k_i→A)/m - k_i(Σ_B - Σ_A)/(2m²)
+          val gain = (wB - wOwn) / m - k * (sB - sA) / (2.0 * m * m)
+          if (gain > 0) bestComm = cand
         }
         (id, bestComm)
       }
@@ -80,13 +86,13 @@ object GraphCommunityJob {
         .filter { case (_, (a, b)) => a != b }.count()
       current = next
       JobUtils.log(s"[louvain] pass=$pass changed=$changed")
+      // 收敛：无节点迁移，或达到最大轮数
       if (changed == 0) return current
-      if (changed > current.vertices.count() * 0.9) return current
     }
     current
   }
 
-  /** 小图校验：两个稠密团 + 一条弱桥 → 应分成 2 个社区 */
+  /** 小图校验：两个稠密团 + 一条弱桥 → 不能全部并成一个社区 */
   def selfTest(spark: SparkSession): Boolean = {
     val sc = spark.sparkContext
     val edges = Seq(
@@ -95,13 +101,16 @@ object GraphCommunityJob {
       Edge(3L, 4L, 0.05))
     val verts = (1L to 6L).map(i => (i, i: Long))
     val g = Graph(sc.parallelize(verts), sc.parallelize(edges), 0L)
-    val clustered = louvain(g, 8)
+    val clustered = louvain(g, 12)
     val labels = clustered.vertices.collect().toMap
+    val comms = labels.values.toSet
+    // 硬性要求：不能 6 个点全挤一个社区；两团不应互相吞并
+    val notAllSame = comms.size >= 2
     val okA = labels(1L) == labels(2L) && labels(2L) == labels(3L)
     val okB = labels(4L) == labels(5L) && labels(5L) == labels(6L)
     val okSplit = labels(1L) != labels(4L)
-    val ok = okA && okB && okSplit
-    println(s"[louvain selfTest] A=$okA B=$okB split=$okSplit labels=${labels.toSeq.sortBy(_._1)}")
+    val ok = notAllSame && okA && okB && okSplit
+    println(s"[louvain selfTest] comms=${comms.size} A=$okA B=$okB split=$okSplit labels=${labels.toSeq.sortBy(_._1)}")
     ok
   }
 
@@ -110,7 +119,9 @@ object GraphCommunityJob {
     val bid = JobUtils.batchId("exp5")
 
     val testOk = selfTest(spark)
-    if (!testOk) JobUtils.log("[louvain] WARN selfTest failed, continue anyway")
+    if (!testOk) {
+      throw new IllegalStateException("Louvain self-test failed: two cliques must form separate communities")
+    }
 
     val edgesDf = spark.table("user_product_edges")
       .select(col("user_id"), col("parent_asin"))

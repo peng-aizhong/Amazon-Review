@@ -41,7 +41,7 @@ object ReplayProducer {
     val mapper = new ObjectMapper()
 
     var sent = 0
-    val intervalMs = math.max(1, 1000 / math.max(ratePerSec, 1))
+    var batchStart = System.currentTimeMillis()
     val start = System.currentTimeMillis()
     try {
       rows.foreach { r =>
@@ -51,16 +51,23 @@ object ReplayProducer {
         obj.put("rating", r.getAs[Double]("rating"))
         obj.put("text", Option(r.getAs[String]("text")).getOrElse(""))
         obj.put("title", Option(r.getAs[String]("title")).getOrElse(""))
-        obj.put("timestamp", r.getAs[Long]("timestamp"))
+        val ts = r.getAs[Long]("timestamp")
+        obj.put("timestamp", ts)
+        obj.put("event_timestamp", start + sent * 5L)
+        obj.put("original_timestamp", ts)
         obj.put("helpful_vote", r.getAs[Long]("helpful_vote"))
         obj.put("verified_purchase", r.getAs[Boolean]("verified_purchase"))
         obj.put("review_date", r.getAs[String]("review_date"))
         val key = r.getAs[String]("parent_asin")
         producer.send(new ProducerRecord[String, String](Topic, key, mapper.writeValueAsString(obj)))
         sent += 1
+        // 按批次限速：每 ratePerSec 条约 1 秒
         if (sent % ratePerSec == 0) {
           producer.flush()
-          Thread.sleep(intervalMs.toLong)
+          val elapsed = System.currentTimeMillis() - batchStart
+          val sleepMs = 1000L - elapsed
+          if (sleepMs > 0) Thread.sleep(sleepMs)
+          batchStart = System.currentTimeMillis()
         }
       }
       producer.flush()

@@ -131,28 +131,36 @@ object DuplicateReviewJob {
     }
     val simPairs = candidates.distinct().limit(20000)
 
-    // ---------- 算法三：MinHash 签名近邻（轻量实现，避免 LSH 自连接 OOM） ----------
+    // ---------- 算法三：MinHash 近重复 ----------
+    // 思路：MinHash 签名只负责「找候选」，最终相似度用真实词袋 Jaccard 计算，
+    // 这样展示的分数能和评论原文对得上（避免弱哈希把不相似文本误判成 1.00）。
     val tokensUdf = udf { (s: String) =>
       s.toLowerCase.split("\\W+").filter(_.length >= 3).distinct.toSeq
     }
-    // 8 个简单 hash 签名，作为 MinHash 近似
+    // 16 个独立哈希（不同 seed），避免同一 token 赢下所有槽位导致签名退化
     val minhashUdf = udf { (tokens: Seq[String]) =>
-      val sig = Array.fill(8)(Int.MaxValue)
+      val sig = Array.fill(16)(Int.MaxValue)
       tokens.foreach { t =>
         var i = 0
-        while (i < 8) {
-          val h = Math.floorMod(t.hashCode * (i + 31), Int.MaxValue)
+        while (i < 16) {
+          val h = Math.floorMod(scala.util.hashing.MurmurHash3.stringHash(t, i * 7919 + 104729), Int.MaxValue)
           if (h < sig(i)) sig(i) = h
           i += 1
         }
       }
-      sig.mkString(",")
+      sig.toSeq
     }
-    val jaccardUdf = udf { (a: String, b: String) =>
-      val sa = a.split(",").map(_.toInt).toSet
-      val sb = b.split(",").map(_.toInt).toSet
+    // 真实 Jaccard：|A∩B| / |A∪B|
+    val jaccardTokensUdf = udf { (a: String, b: String) =>
+      val sa = a.toLowerCase.split("\\W+").filter(_.length >= 3).toSet
+      val sb = b.toLowerCase.split("\\W+").filter(_.length >= 3).toSet
       if (sa.isEmpty || sb.isEmpty) 0.0
       else sa.intersect(sb).size.toDouble / sa.union(sb).size
+    }
+    // 签名位置一致比例（仅作候选过滤，不作为展示分数）
+    val sigMatchUdf = udf { (a: Seq[Int], b: Seq[Int]) =>
+      if (a == null || b == null || a.isEmpty || b.isEmpty) 0.0
+      else a.zip(b).count { case (x, y) => x == y }.toDouble / a.length
     }
 
     val mhBase = base
@@ -163,27 +171,35 @@ object DuplicateReviewJob {
       .withColumn("sig", minhashUdf(col("tokens")))
       .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"), col("sig"))
 
-    // 同商品内相邻比较签名（限制规模）
+    // 同商品内相邻 10 条比较，扩大候选
     val wM = org.apache.spark.sql.expressions.Window
       .partitionBy(col("parent_asin")).orderBy(col("timestamp"))
-    val lshPairs = mhBase
-      .withColumn("prev_id", lag(col("review_id"), 1).over(wM))
-      .withColumn("prev_user", lag(col("user_id"), 1).over(wM))
-      .withColumn("prev_asin", lag(col("parent_asin"), 1).over(wM))
-      .withColumn("prev_ts", lag(col("timestamp"), 1).over(wM))
-      .withColumn("prev_sig", lag(col("sig"), 1).over(wM))
-      .withColumn("prev_text", lag(col("text"), 1).over(wM))
-      .filter(col("prev_id").isNotNull && col("review_id") > col("prev_id"))
-      .withColumn("sim", jaccardUdf(col("sig"), col("prev_sig")))
-      .filter(col("sim") >= 0.70)
-      .select(
-        col("prev_id").as("review_id_1"), col("review_id").as("review_id_2"),
-        col("prev_user").as("user_id_1"), col("user_id").as("user_id_2"),
-        col("prev_asin").as("parent_asin_1"), col("parent_asin").as("parent_asin_2"),
-        col("prev_ts").as("timestamp_1"), col("timestamp").as("timestamp_2"),
-        col("prev_text").as("text_1"), col("text").as("text_2"),
-        col("sim").as("similarity"), lit("minhash").as("similarity_method"))
-      .limit(50000)
+    var mhCandidates = mhBase.limit(0)
+    (1 to 10).foreach { k =>
+      val c = mhBase
+        .withColumn("prev_id", lag(col("review_id"), k).over(wM))
+        .withColumn("prev_user", lag(col("user_id"), k).over(wM))
+        .withColumn("prev_asin", lag(col("parent_asin"), k).over(wM))
+        .withColumn("prev_ts", lag(col("timestamp"), k).over(wM))
+        .withColumn("prev_sig", lag(col("sig"), k).over(wM))
+        .withColumn("prev_text", lag(col("text"), k).over(wM))
+        .filter(col("prev_id").isNotNull && col("review_id") > col("prev_id"))
+        .withColumn("sig_match", sigMatchUdf(col("sig"), col("prev_sig")))
+        // 候选：签名弱一致即可（MinHash 粗筛）
+        .filter(col("sig_match") >= 0.3)
+        .withColumn("sim", jaccardTokensUdf(col("text"), col("prev_text")))
+        // 最终分数：真实词袋 Jaccard ≥ 0.50
+        .filter(col("sim") >= 0.50)
+        .select(
+          col("prev_id").as("review_id_1"), col("review_id").as("review_id_2"),
+          col("prev_user").as("user_id_1"), col("user_id").as("user_id_2"),
+          col("prev_asin").as("parent_asin_1"), col("parent_asin").as("parent_asin_2"),
+          col("prev_ts").as("timestamp_1"), col("timestamp").as("timestamp_2"),
+          col("prev_text").as("text_1"), col("text").as("text_2"),
+          col("sim").as("similarity"), lit("minhash").as("similarity_method"))
+      mhCandidates = if (k == 1) c else mhCandidates.union(c)
+    }
+    val lshPairs = mhCandidates.distinct().limit(50000)
 
     // 合并三路 pairs（过滤自配对）
     val allPairs = exactPairs.union(simPairs).union(lshPairs)

@@ -35,6 +35,8 @@ class SparkConfig {
       .config("spark.hadoop.dfs.client.use.datanode.hostname", "true")
       .config("spark.sql.warehouse.dir", s"$HdfsUri/amazon-reviews/warehouse")
       .config("spark.sql.shuffle.partitions", "8")
+      // C 盘空间紧张，shuffle/临时文件放到 D 盘，避免 FileNotFoundException
+      .config("spark.local.dir", "D:\\AmazonReviews\\data\\spark-tmp")
       .config("spark.driver.host", "localhost")
       .config("spark.ui.enabled", "false")
       .config("spark.sql.session.timeZone", "UTC")

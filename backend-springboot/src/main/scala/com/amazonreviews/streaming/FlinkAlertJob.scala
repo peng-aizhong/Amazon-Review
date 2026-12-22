@@ -93,13 +93,16 @@ object FlinkAlertJob {
       withWm.keyBy((e: ReviewEvent) => e.parent_asin)
 
     val windowed: WindowedStream[ReviewEvent, String, TimeWindow] =
-      keyed.window(TumblingEventTimeWindows.of(Time.seconds(60)))
+      // 演示用 10 秒滚动窗口（生产可改为 60s）
+      keyed.window(TumblingEventTimeWindows.of(Time.seconds(10)))
 
     val alerts: DataStream[WindowAlert] =
       windowed.process(new AlertProcessFunction())
 
     // 落盘供前端读取（JSONL）
-    val outPath = "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"
+    val outPath = sys.props.getOrElse("flink.alerts.path",
+      sys.env.getOrElse("FLINK_ALERTS_PATH",
+        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"))
     alerts.addSink(new org.apache.flink.streaming.api.functions.sink.SinkFunction[WindowAlert] {
       private val mapper = new ObjectMapper()
       override def invoke(a: WindowAlert, context: org.apache.flink.streaming.api.functions.sink.SinkFunction.Context): Unit = {

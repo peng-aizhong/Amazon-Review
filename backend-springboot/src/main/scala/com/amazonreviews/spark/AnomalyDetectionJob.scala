@@ -26,22 +26,67 @@ object AnomalyDetectionJob {
     "text_length", "title_length", "exclamation_count", "question_count",
     "uppercase_ratio", "rating", "helpful_vote", "user_review_count", "product_review_count")
 
-  // ---------- Isolation Forest ----------
-  def buildForest(nTrees: Int = 100, sampleSize: Int = 256, seed: Long = 42L): Array[IfTree] = {
-    val rng = new Random(seed)
-    Array.fill(nTrees)(buildTree(sampleSize, rng, 0, math.ceil(math.log(sampleSize)).toInt + 1))
+  // ---------- Isolation Forest（真实样本建树） ----------
+  /** 每棵树用真实特征样本递归划分；样本为空/单点或达到最大深度则停 */
+  def buildTree(samples: Array[Array[Double]], rng: Random, depth: Int, maxDepth: Int): IfNode = {
+    val n = samples.length
+    if (n <= 1 || depth >= maxDepth)
+      return IfLeaf(math.max(n, 1))
+
+    // 只在取值有跨度的特征上划分
+    val nFeat = samples(0).length
+    val candidates = (0 until nFeat).filter { f =>
+      var mn = samples(0)(f); var mx = mn
+      var i = 1
+      while (i < n) {
+        val v = samples(i)(f)
+        if (v < mn) mn = v
+        if (v > mx) mx = v
+        i += 1
+      }
+      mx > mn
+    }
+    if (candidates.isEmpty) return IfLeaf(n)
+
+    val f = candidates(rng.nextInt(candidates.length))
+    var mn = samples(0)(f); var mx = mn
+    var i = 1
+    while (i < n) {
+      val v = samples(i)(f)
+      if (v < mn) mn = v
+      if (v > mx) mx = v
+      i += 1
+    }
+    // 在实际 [min, max] 内随机切分
+    val t = mn + (mx - mn) * rng.nextDouble()
+
+    val leftBuf = scala.collection.mutable.ArrayBuffer.empty[Array[Double]]
+    val rightBuf = scala.collection.mutable.ArrayBuffer.empty[Array[Double]]
+    samples.foreach { x =>
+      if (x(f) <= t) leftBuf += x else rightBuf += x
+    }
+    // 一侧为空则不再无限递归
+    if (leftBuf.isEmpty || rightBuf.isEmpty) return IfLeaf(n)
+
+    IfSplit(f, t,
+      buildTree(leftBuf.toArray, rng, depth + 1, maxDepth),
+      buildTree(rightBuf.toArray, rng, depth + 1, maxDepth))
   }
 
-  private def buildTree(n: Int, rng: Random, depth: Int, maxDepth: Int): IfTree = {
-    if (n <= 1 || depth >= maxDepth) return IfTree(IfLeaf(math.max(n, 1)))
-    val f = rng.nextInt(FeatureCols.size)
-    val t = rng.nextDouble() // 特征已归一化到 [0,1]
-    val leftN = rng.nextInt(math.max(n - 1, 1)) + 0
-    val rightN = n - leftN
-    if (leftN <= 0 || rightN <= 0) IfTree(IfLeaf(n))
-    else IfTree(IfSplit(f, t,
-      buildTree(leftN, rng, depth + 1, maxDepth).node,
-      buildTree(rightN, rng, depth + 1, maxDepth).node))
+  /** 从真实样本构建森林：每棵树独立抽样 sampleSize 条 */
+  def buildForest(
+      samples: Array[Array[Double]],
+      nTrees: Int = 100,
+      sampleSize: Int = 256,
+      seed: Long = 42L): Array[IfTree] = {
+    val rng = new Random(seed)
+    val maxDepth = math.ceil(math.log(math.max(sampleSize, 2))).toInt + 1
+    Array.fill(nTrees) {
+      val n = samples.length
+      val m = math.min(sampleSize, n)
+      val picked = Array.fill(m)(samples(rng.nextInt(n)))
+      IfTree(buildTree(picked, rng, 0, maxDepth))
+    }
   }
 
   def pathLength(node: IfNode, x: Array[Double], depth: Int): Double = node match {
@@ -50,13 +95,23 @@ object AnomalyDetectionJob {
       if (x(f) <= t) pathLength(l, x, depth + 1) else pathLength(r, x, depth + 1)
   }
 
-  private def cFactor(n: Int): Double =
+  /** 调和数精确计算路径长度校正（小样本比欧拉近似更准） */
+  def cFactor(n: Int): Double = {
     if (n <= 1) 0.0
-    else 2.0 * (math.log(n - 1) + 0.5772156649) - 2.0 * (n - 1) / n
+    else {
+      var h = 0.0
+      var i = 1
+      while (i <= n - 1) { h += 1.0 / i; i += 1 }
+      2.0 * h - 2.0 * (n - 1).toDouble / n
+    }
+  }
 
-  def ifScore(forest: Array[IfTree], x: Array[Double]): Double = {
+  /** 异常分数 2^(-E(h(x))/c(n))；分母用实际子采样规模 */
+  def ifScore(forest: Array[IfTree], x: Array[Double], sampleSize: Int = 256): Double = {
+    if (forest.isEmpty) return 0.5
     val avg = forest.map(t => pathLength(t.node, x, 0)).sum / forest.length
-    math.pow(2.0, -avg / cFactor(math.max(256, 2)))
+    val c = cFactor(math.max(sampleSize, 2))
+    if (c == 0) 0.5 else math.pow(2.0, -avg / c)
   }
 
   def run(spark: SparkSession): String = {
@@ -114,16 +169,31 @@ object AnomalyDetectionJob {
       zStats.columns.map(c => col(c)).toSeq ++ normExprs
     val normalized = zStats.select(selectCols: _*)
 
-    // ---------- Isolation Forest（驱动端广播森林，mapPartitions 打分） ----------
-    val forest = buildForest(100, 256, 42L)
+    // ---------- Isolation Forest：从真实样本建树 ----------
+    // 抽 25600 条特征样本到 Driver，100 棵树 × 每棵 256 条
+    val vecCol = array(normCols.indices.map(i => col(s"f$i")): _*)
+    val trainSample = normalized
+      .select(vecCol.as("v"))
+      .limit(25600)
+      .collect()
+      .map(_.getSeq[Double](0).toArray)
+
+    val sampleSize = 256
+    val forest =
+      if (trainSample.isEmpty) {
+        println(s"[exp2] WARN: no training samples, fallback random forest")
+        buildForest(Array(Array.fill(FeatureCols.size)(0.5)), 100, sampleSize, 42L)
+      } else {
+        val f = buildForest(trainSample, nTrees = 100, sampleSize = sampleSize, seed = 42L)
+        println(s"[exp2] IfForest trained: trees=${f.length}, samples=${trainSample.length}, " +
+          s"sampleSize=$sampleSize, features=${FeatureCols.size}")
+        f
+      }
     val bcForest = spark.sparkContext.broadcast(forest)
-    val bcNames = spark.sparkContext.broadcast(FeatureCols)
 
     val ifUdf = udf { (v: Seq[Double]) =>
-      val f = bcForest.value
-      AnomalyDetectionJob.ifScore(f, v.toArray)
+      AnomalyDetectionJob.ifScore(bcForest.value, v.toArray, sampleSize)
     }
-    val vecCol = array(normCols.indices.map(i => col(s"f$i")): _*)
     val scored = normalized
       .withColumn("anomaly_score", ifUdf(vecCol))
       .withColumn("z_text", abs(col("zscore_text_length")))
@@ -138,6 +208,16 @@ object AnomalyDetectionJob {
           when(col("exclamation_count") > 5, lit("exclamation_burst"))
         ))
       .withColumn("batch_id", lit(bid))
+
+    // 分数分布校验（不能全 0/全 1/全相同）
+    val scoreStat = scored.agg(
+      min(col("anomaly_score")).as("smin"),
+      max(col("anomaly_score")).as("smax"),
+      avg(col("anomaly_score")).as("savg"),
+      stddev(col("anomaly_score")).as("ssd")).first()
+    println(f"[exp2] anomaly_score min=${scoreStat.getDouble(0)}%.4f " +
+      f"max=${scoreStat.getDouble(1)}%.4f avg=${scoreStat.getDouble(2)}%.4f " +
+      f"sd=${scoreStat.getDouble(3)}%.4f")
 
     // 按分数分位数划等级（避免固定阈值导致全部落入同一档）
     val q = scored.stat.approxQuantile("anomaly_score", Array(0.85, 0.95), 0.01)

@@ -13,7 +13,8 @@ import org.apache.spark.sql.types._
  *
  *  算法一 SHA1 完全重复（text_sha1 分组）
  *  算法二 SimHash（Scala 自实现，N-Gram + 64 位指纹 + 汉明距离）
- *  算法三 MinHashLSH（Spark MLlib，词袋二值向量 + Jaccard）
+ *  算法三 MinHash 自定义实现（非 Spark MLlib MinHashLSH）：
+ *    16 独立 hash 签名做候选粗筛 + 真实词袋 Jaccard 打分
  *
  * 输出 duplicate_review_pairs / duplicate_review_groups
  */

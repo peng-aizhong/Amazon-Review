@@ -26,18 +26,22 @@ object UserAnomalyJob {
 
     // 时间间隔与突发
     val w = Window.partitionBy(col("user_id")).orderBy(col("timestamp"))
+    // 真 24h 滑动窗口：每条之前 24h（含自身）的评论数，取用户最大值
+    val w24 = Window.partitionBy(col("user_id")).orderBy(col("timestamp"))
+      .rangeBetween(-24L * 3600000L, 0L)
     val gaps = reviews
       .withColumn("prev_ts", lag(col("timestamp"), 1).over(w))
       .withColumn("gap_hours",
         when(col("prev_ts").isNull, lit(null).cast("double"))
           .otherwise((col("timestamp") - col("prev_ts")) / 3600000.0))
+      .withColumn("n24", count(lit(1)).over(w24))
       .groupBy(col("user_id"))
       .agg(
         avg(col("gap_hours")).as("avg_interval_hours"),
         expr("percentile_approx(gap_hours, 0.5)").as("median_interval_hours"),
         // 首条没有间隔，不计入短间隔统计
         sum(when(col("gap_hours").isNotNull && col("gap_hours") < 1.0, 1).otherwise(0)).as("short_interval_count"),
-        sum(when(col("gap_hours").isNotNull && col("gap_hours") < 24.0, 1).otherwise(0)).as("burst_24h_count"),
+        max(col("n24")).as("max_reviews_in_24h"),
         countDistinct(col("parent_asin")).as("product_count"),
         count(lit(1)).as("n_reviews"))
       .na.fill(0.0)
@@ -58,11 +62,12 @@ object UserAnomalyJob {
     }
 
     val freqScore = least(pctScore("review_frequency"), lit(1.0))
-    val burstScore = least(pctScore("short_interval_count") * 0.5 + pctScore("burst_24h_count") * 0.5, lit(1.0))
+    val burstScore = least(pctScore("short_interval_count") * 0.5 + pctScore("max_reviews_in_24h") * 0.5, lit(1.0))
     // 评分习惯：方差小但极端（全 1 星或全 5 星）也异常
     val ratingPattern = least(
       abs(col("avg_rating") - 3.0) / 2.0 * (lit(1.0) - least(col("rating_variance"), lit(1.0))),
       lit(1.0))
+    // 活跃度仅作画像，不再直接当风险（高活跃≠异常）
     val activityScore = least(pctScore("product_count") * 0.5 + pctScore("n_reviews") * 0.5, lit(1.0))
 
     val scored = base
@@ -72,15 +77,15 @@ object UserAnomalyJob {
       .withColumn("activity_score", activityScore)
       .withColumn("user_risk_score", round(
         lit(0.25) * col("frequency_score") +
-          lit(0.25) * col("burst_score") +
-          lit(0.25) * col("rating_pattern_score") +
-          lit(0.25) * col("activity_score"), 4))
+          lit(0.35) * col("burst_score") +
+          lit(0.30) * col("rating_pattern_score") +
+          lit(0.10) * col("activity_score"), 4))
       .withColumn("anomaly_reason",
         concat_ws("|",
           when(col("burst_score") > 0.7, lit("burst_reviews")),
           when(col("rating_pattern_score") > 0.7, lit("extreme_rating_pattern")),
           when(col("frequency_score") > 0.7, lit("high_frequency")),
-          when(col("activity_score") > 0.7, lit("wide_coverage")),
+          when(col("max_reviews_in_24h") >= 5, lit("high_24h_burst")),
           when(col("user_risk_score") > 0.6, lit("composite_high"))))
       .withColumn("anomaly_level", when(col("user_risk_score") >= 0.7, lit("high"))
         .when(col("user_risk_score") >= 0.55, lit("medium"))
@@ -93,6 +98,7 @@ object UserAnomalyJob {
         col("product_count"),
         round(col("review_frequency"), 6).as("review_frequency"),
         col("short_interval_count"),
+        col("max_reviews_in_24h"),
         round(col("median_interval_hours"), 3).as("median_interval_hours"),
         round(col("high_rating_ratio"), 6).as("high_rating_ratio"),
         round(col("low_rating_ratio"), 6).as("low_rating_ratio"),

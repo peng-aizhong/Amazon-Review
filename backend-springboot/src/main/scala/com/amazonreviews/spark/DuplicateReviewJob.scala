@@ -63,8 +63,10 @@ object DuplicateReviewJob {
         col("text_sha1"), col("text_length"))
 
     val base = reviews.join(textFeat, Seq("user_id", "parent_asin", "timestamp"))
+      // 加运行内序号，避免同键毫秒级重复导致 review_id 冲突
+      .withColumn("rn", monotonically_increasing_id())
       .withColumn("review_id", sha2(concat_ws("||",
-        col("user_id"), col("parent_asin"), col("timestamp")), 256))
+        col("user_id"), col("parent_asin"), col("timestamp"), col("rn")), 256))
 
     // ---------- 算法一：SHA1 完全重复（lead 配对，避免 first/last 自配对） ----------
     val exactDup = base.groupBy(col("text_sha1"))
@@ -208,43 +210,52 @@ object DuplicateReviewJob {
       .withColumn("batch_id", lit(bid))
     JobUtils.saveAsHive(allPairs, "duplicate_review_pairs", bid)
 
-    // groups：连通分量（A-B、B-C、D 算 2 组，而不是按 review_id_1 聚合）
+    // groups：用连通分量作为真实重复组（A-B, B-C, D → 2 组）
     import org.apache.spark.graphx.{Edge, Graph}
     val pairRdd = allPairs.select(col("review_id_1"), col("review_id_2")).as[(String, String)].rdd
     val idNodes = pairRdd.flatMap { case (a, b) => Seq(a, b) }.distinct()
       .zipWithUniqueId().map { case (rid, uid) => (uid, rid) }
-    val idMap = idNodes.map { case (uid, rid) => (rid, uid) }.collectAsMap()
-    val idMapB = spark.sparkContext.broadcast(idMap)
-    val ccEdges = pairRdd.flatMap { case (a, b) =>
-      val m = idMapB.value
-      for (x <- m.get(a); y <- m.get(b)) yield Edge(x, y, 1.0)
-    }
-    val ccGraph = Graph(idNodes.map { case (uid, rid) => (uid, rid) }, ccEdges, "")
-    val cc = ccGraph.connectedComponents().vertices.map { case (_, root) => root }.distinct().count()
+    val ridToUid = idNodes.map { case (uid, rid) => (rid, uid) }
+    val ccEdges = pairRdd.map { case (a, b) => (a, b) }
+      .join(ridToUid).map { case (_, (b, ua)) => (b, ua) }
+      .join(ridToUid).map { case (b, (ua, ub)) => Edge(ua, ub, 1.0) }
+    val ccGraph = Graph(idNodes, ccEdges, "")
+    val uidToRoot = ccGraph.connectedComponents().vertices // (uid, root)
+    val ridToRoot = uidToRoot.join(idNodes)
+      .map { case (uid, (root, rid)) => (rid, root) }
+    val rootIds = uidToRoot.map(_._2).distinct().count()
 
-    val groups = allPairs
-      .select(col("review_id_1"), col("review_id_2"),
-        col("user_id_1"), col("user_id_2"),
-        col("parent_asin_1"), col("parent_asin_2"),
-        col("timestamp_1"), col("timestamp_2"), col("similarity"))
-      .groupBy(col("review_id_1"))
+    // 评论元数据（从 pair 两端展开）
+    val metaA = allPairs.select(col("review_id_1").as("review_id"),
+      col("user_id_1").as("user_id"), col("parent_asin_1").as("parent_asin"),
+      col("timestamp_1").as("timestamp"))
+    val metaB = allPairs.select(col("review_id_2").as("review_id"),
+      col("user_id_2").as("user_id"), col("parent_asin_2").as("parent_asin"),
+      col("timestamp_2").as("timestamp"))
+    val meta = metaA.union(metaB).dropDuplicates("review_id")
+    val metaCc = meta.join(ridToRoot.toDF("review_id", "root"), Seq("review_id"))
+
+    val simByRoot = allPairs
+      .join(ridToRoot.toDF("review_id_1", "root"), Seq("review_id_1"))
+      .groupBy(col("root"))
+      .agg(avg(col("similarity")).as("average_similarity"))
+
+    val groups = metaCc.groupBy(col("root"))
       .agg(
-        count(lit(1)).as("pair_count"),
-        countDistinct(col("user_id_1")).as("user_count"),
-        countDistinct(col("parent_asin_1")).as("product_count"),
-        avg(col("similarity")).as("average_similarity"),
-        min(col("timestamp_1")).as("first_timestamp"),
-        max(col("timestamp_2")).as("last_timestamp"))
-      .withColumn("group_id", sha2(col("review_id_1"), 256))
-      // 连通分量数作为全局参考；单组规模仍用 pair_count+1（保守上界）
-      .withColumn("review_count", col("pair_count") + 1)
+        countDistinct(col("review_id")).as("review_count"),
+        countDistinct(col("user_id")).as("user_count"),
+        countDistinct(col("parent_asin")).as("product_count"),
+        min(col("timestamp")).as("first_timestamp"),
+        max(col("timestamp")).as("last_timestamp"))
+      .join(simByRoot, Seq("root"), "left")
+      .withColumn("group_id", sha2(col("root").cast("string"), 256))
       .select(col("group_id"), col("review_count"), col("user_count"), col("product_count"),
-        round(col("average_similarity"), 4).as("average_similarity"),
+        round(coalesce(col("average_similarity"), lit(0.0)), 4).as("average_similarity"),
         col("first_timestamp"), col("last_timestamp"), lit(bid).as("batch_id"))
       .limit(50000)
     JobUtils.saveAsHive(groups, "duplicate_review_groups", bid)
 
-    s"exp3 done: pairs/groups (connected_components=$cc), batch=$bid"
+    s"exp3 done: pairs/groups (connected_components=$rootIds), batch=$bid"
   }
 
   def main(args: Array[String]): Unit = {

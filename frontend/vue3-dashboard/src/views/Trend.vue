@@ -3,7 +3,7 @@
     <h2>商品趋势预测</h2>
     <p class="hint">
       预测商品的<strong>月度评论数</strong>（不是销量）。选品规则：评论≥100 条、跨度≥24 个月、活跃月≥12 的
-      <strong>90 个商品</strong>（不是随便选——评论太少没法建模）。按时间先后 7:3 划分训练/测试
+      <strong>{{ productCount }} 个商品</strong>（不是随便选——评论太少没法建模）。按时间先后 7:3 划分训练/测试
     </p>
     <div class="row">
       <div class="panel">
@@ -26,13 +26,14 @@
         </h3>
         <div class="dim pname-line">{{ currentTitle }}</div>
         <div ref="fcRef" class="chart"></div>
+        <p v-if="futureNote" class="dim" style="margin-top:6px">{{ futureNote }}</p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, onMounted, nextTick, computed } from 'vue'
 import * as echarts from 'echarts'
 import api from '../api.js'
 
@@ -43,10 +44,15 @@ const cmpRef = ref(null); const fcRef = ref(null)
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const arr = (d) => Array.isArray(d) ? d : []
 let fcChart
+const productCount = computed(() => products.value.length)
+const futureNote = ref('')
 
 async function loadSeries() {
-  const rows = arr(await api.trendSeries(asin.value))
-  if (rows.length) currentTitle.value = rows[0].product_title || asin.value
+  const all = arr(await api.trendSeries(asin.value))
+  if (all.length) currentTitle.value = all[0].product_title || asin.value
+  // 历史测试与未来预测分开；未来 actual 为 null 不能画成 0
+  const rows = all.filter(r => !r.prediction_type || r.prediction_type === 'historical_test')
+  const future = all.filter(r => r.prediction_type === 'future_forecast')
   await nextTick()
   if (!fcRef.value) return
   fcChart = fcChart || echarts.init(fcRef.value)
@@ -57,11 +63,14 @@ async function loadSeries() {
     xAxis: { type: 'category', data: rows.map(r => r.target_month), axisLabel: { color: '#5a6785', rotate: 45 } },
     yAxis: { type: 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
     series: [
-      { name: '实际值', type: 'line', data: rows.map(r => Number(r.actual_review_count)), itemStyle: { color: '#4f5df0' } },
+      { name: '实际值', type: 'line', data: rows.map(r => r.actual_review_count == null ? null : Number(r.actual_review_count)), itemStyle: { color: '#4f5df0' } },
       { name: '线性回归', type: 'line', lineStyle: { type: 'dashed' }, data: rows.map(r => Number(r.predicted_linear)), itemStyle: { color: '#f59e0b' } },
       { name: '随机森林', type: 'line', lineStyle: { type: 'dashed' }, data: rows.map(r => Number(r.predicted_random_forest)), itemStyle: { color: '#10b981' } }
     ]
   }, true)
+  futureNote.value = future.length
+    ? `下一月预测 ${future.length} 条：${future.map(f => f.target_month + ' → ' + f.predicted_random_forest).slice(0, 3).join('，')}${future.length > 3 ? ' …' : ''}`
+    : ''
 }
 
 onMounted(async () => {

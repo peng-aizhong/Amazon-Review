@@ -76,7 +76,9 @@ object ProductRiskJob {
     val wNum = Window.partitionBy(col("parent_asin")).orderBy(col("dnum"))
       .rangeBetween(-30L, -1L)
     val burst = dailyNum
-      .withColumn("baseline", avg(col("review_count")).over(wNum))
+      // 过去 30 个自然日总评论数 / 30 = 真实日均基线（无需显式补日历）
+      .withColumn("sum30", sum(col("review_count")).over(wNum))
+      .withColumn("baseline", coalesce(col("sum30"), lit(0.0)) / 30.0)
       .withColumn("burst", when(col("baseline") > 0, col("review_count") / col("baseline")).otherwise(0.0))
       .groupBy(col("parent_asin"))
       .agg(percentile_approx(col("burst"), lit(0.95), lit(10000)).as("burst_p95"))

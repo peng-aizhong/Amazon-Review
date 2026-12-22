@@ -1,0 +1,9 @@
+.git
+data
+target
+dist
+node_modules
+.idea
+.vscode
+*.log
+.env

@@ -3,6 +3,50 @@
 基于 **Scala / Apache Spark 4 / Hive / Spring Boot 3 / Vue3** 的大数据课程项目。
 对 Amazon Reviews 2023 Electronics 数据集（50 万条评论、2.1 万商品、47.5 万用户）完成 9 个实验模块，并提供 Web 可视化。
 
+> 当前仓库已增加 Mac/Linux 一键 Docker 部署、Spark MLlib 情感分类、商品 KMeans 分群、模型可解释性、RAG 风险解释和 GraphX/用户风险联动预聚合。
+> 推荐先阅读 [DEPLOY_MAC.md](DEPLOY_MAC.md)。旧的 Windows/HDFS/Hive 启动流程仍保留在本文后半部分。
+
+## Docker 快速启动（Mac/Linux）
+
+前提：Docker Engine 可用，已安装 Colima 或 Docker Desktop；准备本项目使用的 `../data/collect/processed` 数据目录。
+
+```bash
+cd amazon-review-deploy
+cp .env.example .env       # 可选：配置外部 LLM_API_KEY
+./scripts/start.sh
+```
+
+访问：
+
+- 前端：<http://localhost:8080>
+- 后端：<http://localhost:8085/api>
+- AI 状态：<http://localhost:8085/api/ai/status>
+
+停止并保留分析结果：
+
+```bash
+./scripts/stop.sh
+```
+
+重新运行分析任务：
+
+```bash
+./scripts/bootstrap-analysis.sh
+./scripts/smoke-test.sh
+```
+
+`.env` 已被 Git、Docker 构建上下文和提交清单排除；不要提交真实 API Key。
+
+## 已知限制与结果口径
+
+- 本项目没有真实虚假评论、商品故障、销量或退货标签；异常分数和商品风险等级都是代理信号，不代表已证实结论。
+- Isolation Forest、用户突发计数、商品重复比例、Louvain 和近重复召回仍属于课程原型实现，正式研究使用前需要按代码审查继续修正。
+- GraphSAGE 页面展示已有实验结果；Mac Docker 演示版不重新训练 PyTorch 图模型。
+- 趋势预测目标是月度评论量，不是销量。
+- LLM 风险解释只能使用检索到的风险字段和原始评论；未配置密钥时使用抽取式证据摘要。
+- `frontend/vue3-dashboard/public/dqn_comparison_metrics.json` 是独立成员的 DQN 模拟审核策略实验指标，当前尚未接入页面和主流程；其结论仅适用于该模拟环境。
+- 当前自动化覆盖以 Docker 构建和 API 冒烟测试为主，尚缺少完整单元测试与大数据集群性能测试。
+
 | 模块 | 内容 |
 |------|------|
 | 实验一 | 评论基础统计（评分/文本/时间/Top 商品） |
@@ -14,6 +58,11 @@
 | 实验七 | 趋势预测（LinearRegression + RandomForest） |
 | 实验八 | 实时预警（Kafka 回放 + Flink 滚动窗口） |
 | 实验九 | Hive SQL 在线分析与可视化工作台 |
+| 扩展一 | Spark MLlib 情感分类（TF-IDF/CountVectorizer + LR/NaiveBayes） |
+| 扩展二 | 商品 KMeans 分群与轮廓系数选择 |
+| 扩展三 | 模型可解释性（系数、重要性、关键词、簇中心） |
+| 扩展四 | Kafka + Flink 历史评论回放预警 |
+| 扩展五 | 外部大模型 RAG 商品风险解释与证据展示 |
 
 ---
 

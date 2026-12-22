@@ -1,48 +1,50 @@
 package com.amazonreviews.config
 
+import java.nio.file.Paths
+
 import org.apache.spark.sql.SparkSession
 import org.springframework.context.annotation.{Bean, Configuration}
 
 /**
- * SparkSession 工厂（由原 common/SparkSessionFactory 迁入）。
+ * Docker/本机兼容的 SparkSession。
  *
- * 环境事实：
- *  - HDFS：Docker 部署，hdfs://namenode:9000（Windows hosts 已映射 namenode→127.0.0.1）
- *  - Hive：3.1.3，Metastore thrift://localhost:9083，数据库 amazon_reviews
- *  - 版本矩阵：Spark 4.0.5 / Scala 2.13 / JDK 21
- *
- * JVM 注意：本机 localhost 的 IPv6 监听存在转发挂死，必须强制 IPv4。
+ * 原始项目依赖外部 HDFS、Hive Metastore 和 MySQL。Mac 演示环境改为：
+ *  - Spark 使用内存型 Session Catalog；
+ *  - 7 张基础表从挂载的已处理数据初始化；
+ *  - 分析任务结果写到持久卷，并在当前会话注册为临时视图。
  */
 @Configuration
 class SparkConfig {
 
-  val HdfsUri: String = "hdfs://namenode:9000"
-  val MetastoreUri: String = "thrift://localhost:9083"
-  val Database: String = "amazon_reviews"
-
-  /** HDFS 分析层输出根目录 */
-  val AnalysisRoot: String = s"$HdfsUri/amazon-reviews/analysis"
+  val Database: String = sys.env.getOrElse("AMAZON_DATABASE", "amazon_reviews")
+  val DataDir: String = sys.env.getOrElse("AMAZON_DATA_DIR", "/app/data")
+  val AnalysisDir: String = sys.env.getOrElse("AMAZON_ANALYSIS_DIR", "/analysis")
+  val SparkMaster: String = sys.env.getOrElse("SPARK_MASTER", "local[2]")
 
   @Bean(destroyMethod = "stop")
   def sparkSession: SparkSession = {
     System.setProperty("java.net.preferIPv4Stack", "true")
     val builder = SparkSession.builder()
-      .appName("amazon-reviews-springboot")
-      .master("local[*]")
-      .config("spark.sql.catalogImplementation", "hive")
-      .config("hive.metastore.uris", MetastoreUri)
-      .config("spark.hadoop.fs.defaultFS", HdfsUri)
-      .config("spark.hadoop.dfs.client.use.datanode.hostname", "true")
-      .config("spark.sql.warehouse.dir", s"$HdfsUri/amazon-reviews/warehouse")
+      .appName("amazon-reviews-local-docker")
+      .master(SparkMaster)
+      .config("spark.sql.catalogImplementation", "in-memory")
+      .config("spark.sql.warehouse.dir", AnalysisDir + "/warehouse")
       .config("spark.sql.shuffle.partitions", "8")
-      // C 盘空间紧张，shuffle/临时文件放到 D 盘，避免 FileNotFoundException
-      .config("spark.local.dir", "D:\\AmazonReviews\\data\\spark-tmp")
-      .config("spark.driver.host", "localhost")
+      .config(
+        "spark.local.dir",
+        sys.env.getOrElse("SPARK_LOCAL_DIR", AnalysisDir + "/spark-tmp")
+      )
+      .config(
+        "spark.driver.host",
+        sys.env.getOrElse("SPARK_DRIVER_HOST", "127.0.0.1")
+      )
       .config("spark.ui.enabled", "false")
       .config("spark.sql.session.timeZone", "UTC")
-      .enableHiveSupport()
+
     val spark = builder.getOrCreate()
+    spark.sql(s"CREATE DATABASE IF NOT EXISTS $Database")
     spark.sql(s"USE $Database")
+    LocalCatalog.initialize(spark, Paths.get(DataDir), Paths.get(AnalysisDir))
     spark
   }
 }

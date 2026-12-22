@@ -1,0 +1,61 @@
+{
+  "experiment": "product_monthly_review_trend",
+  "status": "target_leakage_fixed_and_rerun",
+  "split": {
+    "method": "per-product chronological holdout",
+    "train_ratio": 0.7,
+    "test_ratio": 0.3,
+    "eligible_products": 90,
+    "train_rows": 17100,
+    "test_rows": 7380
+  },
+  "features": [
+    "lag_1",
+    "lag_2",
+    "lag_3",
+    "lag_6",
+    "lag_12",
+    "rolling_mean_3",
+    "rolling_mean_6",
+    "rolling_mean_12",
+    "lag_growth_3",
+    "lag_growth_6"
+  ],
+  "leakage_prevention": "All features use month t-1 or older values only; the current month target is excluded.",
+  "metrics": {
+    "persistence": {
+      "mae": 2.022628726287263,
+      "rmse": 4.002082791080998,
+      "mape_percent": 68.21639405142501,
+      "wape_percent": 43.61049433212575,
+      "smape_percent": 65.7858506921103
+    },
+    "moving_average_3": {
+      "mae": 2.007071409214093,
+      "rmse": 4.278248230599614,
+      "mape_percent": 62.2621443484336,
+      "wape_percent": 43.27505843169337,
+      "smape_percent": 74.98918665264237
+    },
+    "linear_regression": {
+      "mae": 1.938150406504065,
+      "rmse": 3.787852076850092,
+      "mape_percent": 59.89940080343761,
+      "wape_percent": 41.789032371158115,
+      "smape_percent": 108.98965930275605
+    },
+    "random_forest": {
+      "mae": 2.200037262872628,
+      "rmse": 4.8181543143212515,
+      "mape_percent": 62.883072254306846,
+      "wape_percent": 47.435652097697776,
+      "smape_percent": 105.05076698604068
+    }
+  },
+  "model_selection": "LinearRegression has the lowest MAE, RMSE and WAPE on the corrected holdout set. The previous RandomForest advantage did not persist after removing target leakage.",
+  "limitations": [
+    "The target is monthly review volume, not sales or demand.",
+    "The experiment uses a fixed chronological 70/30 split and fixed model parameters rather than a separately tuned validation set.",
+    "MAPE and sMAPE are unstable when monthly counts are zero or very small; MAE, RMSE and WAPE are the primary comparison metrics."
+  ]
+}

@@ -1,7 +1,6 @@
 <template>
   <div>
     <h2>实时预警</h2>
-    <p class="hint">Kafka 历史回放 → Flink 事件时间窗口 → 四类规则告警（真实输出）</p>
     <div class="demo-bar">
       <button class="btn-primary" @click="runReplay">重放 Kafka</button>
       <button @click="load">刷新预警</button>

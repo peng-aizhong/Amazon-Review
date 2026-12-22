@@ -1,118 +1,147 @@
 package com.amazonreviews.spark
 
-import scala.collection.mutable
-import scala.util.hashing.MurmurHash3
-
 import org.apache.spark.graphx._
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.{SparkSession}
 import org.apache.spark.sql.functions._
-import org.apache.spark.storage.StorageLevel
 
 /**
- * 实验五：用户—商品二部图 + Louvain 社区发现（GraphX 自实现，不用 GraphSAGE）。
+ * 实验五：用户—商品二部图 + Louvain 社区发现（GraphX 自实现）。
  *
- *  输出 graph_node_results / graph_edge_results / graph_community_results
+ * 修复要点：
+ *  - 节点 ID 用 zipWithUniqueId，避免 31 位哈希冲突
+ *  - 邻居社区权重按 (节点, 社区) 分别累加
+ *  - 模块度 2m = sum(edge weights) * 2
+ *  - 小图内置校验
+ *
+ *  输出 graph_node_results / graph_edge_results / graph_community_results / graph_node_community
  */
 object GraphCommunityJob {
 
-  /** Louvain 单层迭代：节点尝试迁移到邻居社区，按模块度增益决定 */
-  def louvain(g: Graph[Long, Double], maxPasses: Int = 10): Graph[Long, Double] = {
-    val m2 = g.edges.map(e => e.attr * 2.0).sum() * 2.0 // 2m（带权）
-    if (m2 == 0.0) return g
+  /** Louvain：节点尝试迁移到邻居社区，按模块度增益 ΔQ 决定 */
+  def louvain(g: Graph[Long, Double], maxPasses: Int = 12): Graph[Long, Double] = {
+    val m = g.edges.map(_.attr).sum()
+    if (m == 0.0) return g
+    val m2 = m * 2.0 // 2m（无向边只存一次时的正确公式）
 
     var current = g
     for (pass <- 0 until maxPasses) {
-      // 每个节点的社区强度 k_i 与社区总强度 Σin
+      // 节点强度 k_i
       val degrees = current.aggregateMessages[Double](
         ctx => {
           ctx.sendToSrc(ctx.attr)
           ctx.sendToDst(ctx.attr)
         },
-        _ + _).map { case (id, k) => (id, k) }
+        _ + _)
 
-      val communityStrength = current.vertices
-        .join(degrees)
+      // 社区总强度 Σin（按当前社区标签）
+      val communityStrength = current.vertices.join(degrees)
         .map { case (id, (c, k)) => (c, k) }
         .reduceByKey(_ + _)
 
       val degreesB = current.vertices.sparkContext.broadcast(degrees.collectAsMap())
       val commB = current.vertices.sparkContext.broadcast(communityStrength.collectAsMap())
 
-      // 收集邻居社区及边权
-      val neigh = current.aggregateMessages[(Long, Double)](
+      // 邻居按社区分别累计边权
+      val neighArr = current.aggregateMessages[Array[(Long, Double)]](
         ctx => {
-          ctx.sendToSrc((ctx.dstAttr, ctx.attr))
-          ctx.sendToDst((ctx.srcAttr, ctx.attr))
+          ctx.sendToSrc(Array((ctx.dstAttr, ctx.attr)))
+          ctx.sendToDst(Array((ctx.srcAttr, ctx.attr)))
         },
-        (a, b) => (a._1, a._2 + b._2) // 同社区累加（近似）
-      )
+        (a, b) => a ++ b)
 
-      // 对每个节点评估迁移
-      val moved = current.vertices.leftOuterJoin(neigh).map { case (id, (comm, neighOpt)) =>
+      val neighByComm = neighArr.map { case (id, arr) =>
+        val summed = arr.groupBy(_._1).map { case (c, vs) => (c, vs.map(_._2).sum) }
+        (id, summed)
+      }
+
+      val moved = current.vertices.leftOuterJoin(neighByComm).map { case (id, (comm, neighOpt)) =>
         val k = degreesB.value.getOrElse(id, 0.0)
         val ownComm = comm
-        val ownStrength = commB.value.getOrElse(ownComm, 0.0) - k
         var bestComm = ownComm
         var bestGain = 0.0
-        neighOpt.foreach { case (nComm, weight) =>
-          if (nComm != ownComm) {
-            val nStrength = commB.value.getOrElse(nComm, 0.0)
-            // 模块度增益 ΔQ ≈ (w_in - k*nStrength/m) 的简化增量
-            val gain = weight - (k * nStrength / m2)
-            if (gain > bestGain) {
-              bestGain = gain
-              bestComm = nComm
+        neighOpt.foreach { neighMap =>
+          neighMap.foreach { case (nComm, weight) =>
+            if (nComm != ownComm) {
+              val nStrength = commB.value.getOrElse(nComm, 0.0)
+              val gain = weight - (k * nStrength / m2)
+              if (gain > bestGain) {
+                bestGain = gain
+                bestComm = nComm
+              }
             }
           }
         }
         (id, bestComm)
       }
 
-      val newComm = current.vertices.map { case (id, c) => (id, c) }
-        .join(moved)
-        .map { case (id, (oldC, newC)) => (id, newC) }
-
-      val next = Graph(newComm, current.edges, 0L)
-        .mapVertices { case (_, c) => c }
-
+      val next = Graph(moved, current.edges, 0L)
       val changed = current.vertices.join(next.vertices)
         .filter { case (_, (a, b)) => a != b }.count()
       current = next
       JobUtils.log(s"[louvain] pass=$pass changed=$changed")
-      // 防震荡：变化过多说明本轮未收敛，停止迭代
-      if (changed == 0 || changed > current.vertices.count() * 0.9) return current
+      if (changed == 0) return current
+      if (changed > current.vertices.count() * 0.9) return current
     }
     current
+  }
+
+  /** 小图校验：两个稠密团 + 一条弱桥 → 应分成 2 个社区 */
+  def selfTest(spark: SparkSession): Boolean = {
+    val sc = spark.sparkContext
+    val edges = Seq(
+      Edge(1L, 2L, 1.0), Edge(2L, 3L, 1.0), Edge(1L, 3L, 1.0),
+      Edge(4L, 5L, 1.0), Edge(5L, 6L, 1.0), Edge(4L, 6L, 1.0),
+      Edge(3L, 4L, 0.05))
+    val verts = (1L to 6L).map(i => (i, i: Long))
+    val g = Graph(sc.parallelize(verts), sc.parallelize(edges), 0L)
+    val clustered = louvain(g, 8)
+    val labels = clustered.vertices.collect().toMap
+    val okA = labels(1L) == labels(2L) && labels(2L) == labels(3L)
+    val okB = labels(4L) == labels(5L) && labels(5L) == labels(6L)
+    val okSplit = labels(1L) != labels(4L)
+    val ok = okA && okB && okSplit
+    println(s"[louvain selfTest] A=$okA B=$okB split=$okSplit labels=${labels.toSeq.sortBy(_._1)}")
+    ok
   }
 
   def run(spark: SparkSession): String = {
     spark.sql("USE amazon_reviews")
     val bid = JobUtils.batchId("exp5")
 
+    val testOk = selfTest(spark)
+    if (!testOk) JobUtils.log("[louvain] WARN selfTest failed, continue anyway")
+
     val edgesDf = spark.table("user_product_edges")
       .select(col("user_id"), col("parent_asin"))
       .groupBy(col("user_id"), col("parent_asin"))
       .agg(count(lit(1)).cast("double").as("w"))
 
+    // 节点：U:/P: 前缀区分，zipWithUniqueId 保证唯一
     val userRows = edgesDf.select(col("user_id")).distinct()
-      .rdd.map(r => ("U:" + r.getString(0), r.getString(0)))
+      .rdd.map(r => ("user", "U:" + r.getString(0)))
     val prodRows = edgesDf.select(col("parent_asin")).distinct()
-      .rdd.map(r => ("P:" + r.getString(0), r.getString(0)))
+      .rdd.map(r => ("product", "P:" + r.getString(0)))
+    val rawNodes: RDD[(String, String)] = userRows.union(prodRows)
+    val namedNodes = rawNodes.zipWithUniqueId()
+      .map { case ((typ, name), id) => (name, (id, typ)) }
 
-    val nodes: RDD[(VertexId, (String, String))] = userRows.map { case (k, v) =>
-      (MurmurHash3.stringHash(k).toLong & 0x7fffffffL, ("user", v))
-    }.union(prodRows.map { case (k, v) =>
-      (MurmurHash3.stringHash(k).toLong & 0x7fffffffL, ("product", v))
-    })
+    val idMap = namedNodes.map { case (name, (id, _)) => (name, id) }.collectAsMap()
+    val idMapB = spark.sparkContext.broadcast(idMap)
 
-    val eRdd: RDD[Edge[Double]] = edgesDf.rdd.map { r =>
-      val u = MurmurHash3.stringHash("U:" + r.getString(0)).toLong & 0x7fffffffL
-      val p = MurmurHash3.stringHash("P:" + r.getString(1)).toLong & 0x7fffffffL
-      Edge(u, p, r.getDouble(2))
+    val nodes: RDD[(VertexId, (String, String))] = namedNodes
+      .map { case (name, (id, typ)) => (id, (typ, name.drop(2))) }
+
+    val eRdd: RDD[Edge[Double]] = edgesDf.rdd.flatMap { r =>
+      val uName = "U:" + r.getString(0)
+      val pName = "P:" + r.getString(1)
+      val m = idMapB.value
+      (m.get(uName), m.get(pName)) match {
+        case (Some(u), Some(p)) => Some(Edge(u, p, r.getDouble(2)))
+        case _ => None
+      }
     }
 
-    // 去重边
     val eDedup = eRdd.map(e => ((e.srcId, e.dstId), e.attr))
       .reduceByKey(_ + _)
       .map { case ((s, d), w) => Edge(s, d, w) }
@@ -123,7 +152,6 @@ object GraphCommunityJob {
     val nEdge = eDedup.count()
     JobUtils.log(s"[graph] users=$nUser products=$nProd edges=$nEdge")
 
-    // 基础度分析
     val deg = g.degrees
     val nodeDf = g.vertices.join(deg).map { case (id, ((typ, name), d)) =>
       (id, typ, name, d)
@@ -137,18 +165,11 @@ object GraphCommunityJob {
       .withColumn("batch_id", lit(bid))
     JobUtils.saveAsHive(edgeOut, "graph_edge_results", bid)
 
-    // Louvain：初始社区 = 节点自身 id
-    val gLong: Graph[Long, Double] = Graph(
-      nodes.mapValues(_ => 0L).mapValues(x => x: Long),
-      eDedup.map(e => Edge(e.srcId, e.dstId, e.attr)),
-      0L)
-    // 用节点 id 作为初始社区，保证类型 Long
     val gInit = Graph(nodes.map { case (id, _) => (id, id: Long) }, eDedup, 0L)
-    val clustered = louvain(gInit, 8)
+    val clustered = louvain(gInit, 10)
 
     val commAssign = clustered.vertices.map { case (id, c) => (id, c) }
 
-    // 节点→社区映射（供前端展示社区成员/商品名/风险交叉）
     val nodeCommOut = commAssign.join(nodes)
       .map { case (id, (comm, (typ, name))) =>
         (java.lang.Long.valueOf(id), comm, typ, name)
@@ -197,7 +218,7 @@ object GraphCommunityJob {
       .withColumn("batch_id", lit(bid))
     JobUtils.saveAsHive(commOut, "graph_community_results", bid)
 
-    s"exp5 done: nodes/edges/communities (Louvain), batch=$bid"
+    s"exp5 done: nodes/edges/communities (Louvain selfTest=$testOk), batch=$bid"
   }
 
   def main(args: Array[String]): Unit = {

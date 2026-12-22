@@ -11,7 +11,14 @@ class HiveService(spark: SparkSession) {
 
   def query(sql: String): List[Map[String, String]] = {
     try {
-      val rows = spark.sql(sql).collect()
+      // 防止无 LIMIT 的查询把全表 collect 到 Driver
+      val trimmed = sql.trim.stripSuffix(";").trim
+      val upper = trimmed.toUpperCase
+      val capped =
+        if (upper.startsWith("SELECT") && !upper.contains(" LIMIT "))
+          s"$trimmed LIMIT 5000"
+        else trimmed
+      val rows = spark.sql(capped).collect()
       if (rows.isEmpty) Nil
       else {
         val fields = rows.head.schema.fieldNames

@@ -9,3 +9,8 @@ logging:
   level:
     root: INFO
     com.amazonreviews: INFO
+
+# Flink 预警输出（与 FlinkAlertJob / 后端读取保持一致）
+flink:
+  alerts:
+    path: D:\AmazonReviews\data\model_output\flink_alerts.jsonl

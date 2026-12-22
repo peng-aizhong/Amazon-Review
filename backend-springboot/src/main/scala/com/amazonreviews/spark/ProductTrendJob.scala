@@ -63,7 +63,7 @@ object ProductTrendJob {
     val series = filled.join(eligible, Seq("parent_asin"))
       .withColumn("m_idx", row_number().over(Window.partitionBy("parent_asin").orderBy("month")) - 1)
 
-    // ---------- lag / rolling / growth 特征 ----------
+    // ---------- lag / rolling / growth 特征（全部只用历史，避免目标泄漏） ----------
     val w = Window.partitionBy(col("parent_asin")).orderBy(col("m_idx"))
     val feat = series
       .withColumn("lag_1", lag(col("monthly_review_count"), 1).over(w))
@@ -77,10 +77,11 @@ object ProductTrendJob {
         .over(w.rowsBetween(-6, -1)))
       .withColumn("rolling_mean_12", avg(col("monthly_review_count"))
         .over(w.rowsBetween(-12, -1)))
+      // 增长率只用过去月份（lag_1 与 rolling），不得用当月真实值
       .withColumn("review_growth_3",
-        (col("monthly_review_count") - col("rolling_mean_3")) / greatest(col("rolling_mean_3"), lit(1.0)))
+        (col("lag_1") - col("rolling_mean_3")) / greatest(col("rolling_mean_3"), lit(1.0)))
       .withColumn("review_growth_6",
-        (col("monthly_review_count") - col("rolling_mean_6")) / greatest(col("rolling_mean_6"), lit(1.0)))
+        (col("lag_1") - col("rolling_mean_6")) / greatest(col("rolling_mean_6"), lit(1.0)))
       .na.fill(0.0)
       .filter(col("m_idx") >= 12) // 需要足够历史
 
@@ -127,21 +128,82 @@ object ProductTrendJob {
       .withColumn("predicted_linear", round(col("predicted_linear"), 3))
       .withColumn("predicted_random_forest", round(col("predicted_random_forest"), 3))
 
-    def metrics(predCol: String): (Double, Double, Double) = {
+    def metrics(predCol: String): (Double, Double, Option[Double]) = {
       val d = preds.select(col("label"), col(predCol).as("p")).na.drop()
         .withColumn("ae", abs(col("label") - col("p")))
         .withColumn("se", pow(col("label") - col("p"), 2))
-        .withColumn("ape", when(col("label") !== 0, abs(col("label") - col("p")) / col("label")))
-        .agg(avg("ae").as("mae"), avg("se").as("mse"), avg("ape").as("mape")).first()
+        .withColumn("ape", when(col("label") > 0, abs(col("label") - col("p")) / col("label")))
+        .agg(avg("ae").as("mae"), avg("se").as("mse"),
+          avg(when(col("label") > 0, col("ape"))).as("mape")).first()
       val mae = d.getDouble(0)
       val rmse = math.sqrt(d.getDouble(1))
-      val mape = if (d.isNullAt(2)) 0.0 else d.getDouble(2) * 100
+      // 真实值为 0 的月份不参与 MAPE；若全为 0 则不可计算
+      val mape = if (d.isNullAt(2)) None else Some(d.getDouble(2) * 100)
       (mae, rmse, mape)
     }
-    val (lrMae, lrRmse, lrMape) = metrics("predicted_linear")
-    val (rfMae, rfRmse, rfMape) = metrics("predicted_random_forest")
+    val (lrMae, lrRmse, lrMapeOpt) = metrics("predicted_linear")
+    val (rfMae, rfRmse, rfMapeOpt) = metrics("predicted_random_forest")
+    val lrMapeStr = lrMapeOpt.map(m => f"$m%.2f").getOrElse("NaN")
+    val rfMapeStr = rfMapeOpt.map(m => f"$m%.2f").getOrElse("NaN")
+    val lrMape = lrMapeOpt.getOrElse(Double.NaN)
+    val rfMape = rfMapeOpt.getOrElse(Double.NaN)
 
-    val out = preds
+    // ---------- 下一月份预测（用每个商品最后 12 个月历史构造特征） ----------
+    val lastMonthPerProd = feat.groupBy(col("parent_asin"))
+      .agg(max(col("m_idx")).as("last_idx"), max(col("month")).as("last_month"))
+    val histTail = feat
+      .withColumn("rank_from_end", row_number().over(
+        Window.partitionBy(col("parent_asin")).orderBy(col("m_idx").desc)))
+      .filter(col("rank_from_end") <= 12)
+
+    val futureFeat = histTail
+      .groupBy(col("parent_asin"))
+      .agg(
+        max(when(col("rank_from_end") === 1, col("lag_1"))).as("last_lag1"),
+        max(when(col("rank_from_end") === 1, col("lag_2"))).as("last_lag2"),
+        max(when(col("rank_from_end") === 1, col("lag_3"))).as("last_lag3"),
+        max(when(col("rank_from_end") === 1, col("lag_6"))).as("last_lag6"),
+        max(when(col("rank_from_end") === 1, col("lag_12"))).as("last_lag12"),
+        max(when(col("rank_from_end") === 1, col("rolling_mean_3"))).as("last_rm3"),
+        max(when(col("rank_from_end") === 1, col("rolling_mean_6"))).as("last_rm6"),
+        max(when(col("rank_from_end") === 1, col("rolling_mean_12"))).as("last_rm12"),
+        max(when(col("rank_from_end") === 1, col("monthly_review_count"))).as("last_actual"))
+      .na.fill(0.0)
+      .withColumn("f0", col("last_actual")) // 下月 lag_1 = 本月真实
+      .withColumn("f1", col("last_lag1"))
+      .withColumn("f2", col("last_lag2"))
+      .withColumn("f3", col("last_lag3"))
+      .withColumn("f4", col("last_lag12"))
+      .withColumn("f5", col("last_rm3"))
+      .withColumn("f6", col("last_rm6"))
+      .withColumn("f7", col("last_rm12"))
+      .withColumn("f8", (col("last_actual") - col("last_rm3")) / greatest(col("last_rm3"), lit(1.0)))
+      .withColumn("f9", (col("last_actual") - col("last_rm6")) / greatest(col("last_rm6"), lit(1.0)))
+
+    val futureAssembler = new VectorAssembler()
+      .setInputCols(Array("f0","f1","f2","f3","f4","f5","f6","f7","f8","f9"))
+      .setOutputCol("features")
+    val futureReady = futureAssembler.transform(futureFeat)
+      .join(lastMonthPerProd.select(col("parent_asin"), col("last_month")), Seq("parent_asin"))
+
+    val futureLr = lrModel.transform(futureReady)
+      .select(col("parent_asin"), col("last_month"),
+        col("prediction").as("predicted_linear"))
+    val futureRf = rfModel.transform(futureReady)
+      .select(col("parent_asin"), col("last_month"),
+        col("prediction").as("predicted_random_forest"))
+
+    val futurePreds = futureLr.join(futureRf, Seq("parent_asin", "last_month"))
+      .withColumn("predicted_linear", greatest(round(col("predicted_linear"), 3), lit(0.0)))
+      .withColumn("predicted_random_forest", greatest(round(col("predicted_random_forest"), 3), lit(0.0)))
+      // 安全计算下一月：格式不是 YYYY-MM 则回退 last_month
+      .withColumn("target_month",
+        when(col("last_month").rlike("^\\d{4}-\\d{2}$"),
+          date_format(add_months(to_date(concat(col("last_month"), lit("-01")), "yyyy-MM"), 1), "yyyy-MM"))
+          .otherwise(col("last_month")))
+
+    val historicalOut = preds
+      .withColumn("prediction_type", lit("historical_test"))
       .withColumn("mae_linear", lit(lrMae))
       .withColumn("rmse_linear", lit(lrRmse))
       .withColumn("mape_linear", lit(lrMape))
@@ -152,12 +214,34 @@ object ProductTrendJob {
       .select(col("parent_asin"), col("month").as("target_month"),
         col("label").as("actual_review_count"),
         col("predicted_linear"), col("predicted_random_forest"),
+        lit(null).cast("double").as("mae_linear"), // 明细行不重复整表指标
+        lit(null).cast("double").as("rmse_linear"),
+        lit(lrMape).as("mape_linear"),
+        lit(null).cast("double").as("mae_rf"),
+        lit(null).cast("double").as("rmse_rf"),
+        lit(rfMape).as("mape_rf"),
+        col("prediction_type"), col("batch_id"))
+
+    val futureOut = futurePreds
+      .withColumn("prediction_type", lit("future_forecast"))
+      .withColumn("actual_review_count", lit(null).cast("double"))
+      .withColumn("mae_linear", lit(lrMae))
+      .withColumn("rmse_linear", lit(lrRmse))
+      .withColumn("mape_linear", lit(lrMape))
+      .withColumn("mae_rf", lit(rfMae))
+      .withColumn("rmse_rf", lit(rfRmse))
+      .withColumn("mape_rf", lit(rfMape))
+      .withColumn("batch_id", lit(bid))
+      .select(col("parent_asin"), col("target_month"), col("actual_review_count"),
+        col("predicted_linear"), col("predicted_random_forest"),
         col("mae_linear"), col("rmse_linear"), col("mape_linear"),
         col("mae_rf"), col("rmse_rf"), col("mape_rf"),
-        col("batch_id"))
+        col("prediction_type"), col("batch_id"))
+
+    val out = historicalOut.unionByName(futureOut)
 
     JobUtils.saveAsHive(out, "product_trend_predictions", bid)
-    f"exp7 done: LR MAE=$lrMae%.3f RMSE=$lrRmse%.3f MAPE=$lrMape%.2f%% | RF MAE=$rfMae%.3f RMSE=$rfRmse%.3f MAPE=$rfMape%.2f%%"
+    f"exp7 done: LR MAE=$lrMae%.3f RMSE=$lrRmse%.3f MAPE=$lrMapeStr%% | RF MAE=$rfMae%.3f RMSE=$rfRmse%.3f MAPE=$rfMapeStr%% | future rows=${futureOut.count()}"
   }
 
   def main(args: Array[String]): Unit = {

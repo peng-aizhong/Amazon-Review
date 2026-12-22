@@ -18,33 +18,55 @@ object ProductRiskJob {
     spark.sql("USE amazon_reviews")
     val bid = JobUtils.batchId("exp6")
 
+    // ---------- 上游取各表最新 batch，避免多批次混入 ----------
+    def latestBatch(table: String): Option[String] =
+      try {
+        spark.table(table).select(col("batch_id")).distinct()
+          .collect().map(_.getString(0)).filter(_ != null).sorted.lastOption
+      } catch { case _: Throwable => None }
+
+    val anomBatch = latestBatch("review_anomaly_results")
+    val dupBatch = latestBatch("duplicate_review_pairs")
+    val userBatch = latestBatch("user_anomaly_results")
+    JobUtils.log(s"[risk] latest batches anom=$anomBatch dup=$dupBatch user=$userBatch")
+
     val prodFeat = spark.table("v_product_features").select(
       col("parent_asin"), col("review_count"), col("avg_rating"),
       col("rating_variance"), col("low_rating_ratio"))
 
     // 评论异常比例
-    val anom = spark.table("review_anomaly_results")
+    val anomAll = spark.table("review_anomaly_results")
+    val anom = anomBatch
+      .map(b => anomAll.filter(col("batch_id") === b)).getOrElse(anomAll)
       .filter(col("anomaly_level").isin("high", "medium"))
       .groupBy(col("parent_asin"))
       .agg(count(lit(1)).as("anomaly_cnt"))
-      .select(col("parent_asin"), col("anomaly_cnt"))
 
-    // 近重复比例
-    val dup = spark.table("duplicate_review_pairs")
-      .select(col("parent_asin_1").as("parent_asin"))
-      .union(spark.table("duplicate_review_pairs").select(col("parent_asin_2").as("parent_asin")))
-      .distinct()
-      .groupBy(col("parent_asin")).agg(count(lit(1)).as("dup_cnt"))
+    // 近重复比例：涉及重复关系的不同 review_id / 商品评论数
+    val pairsAll = spark.table("duplicate_review_pairs")
+    val pairs = dupBatch.map(b => pairsAll.filter(col("batch_id") === b)).getOrElse(pairsAll)
+    val dupReviews = pairs
+      .select(col("parent_asin_1").as("parent_asin"), col("review_id_1").as("review_id"))
+      .union(pairs.select(col("parent_asin_2").as("parent_asin"), col("review_id_2").as("review_id")))
+      .filter(col("parent_asin").isNotNull && col("review_id").isNotNull)
+      .dropDuplicates("parent_asin", "review_id")
+    val dup = dupReviews
+      .groupBy("parent_asin")
+      .agg(countDistinct("review_id").as("dup_cnt"))
 
-    // 异常用户比例
-    val badUsers = spark.table("user_anomaly_results")
+    // 异常用户比例 = 异常用户数 / 该商品不同用户数
+    val usersAll = spark.table("user_anomaly_results")
+    val badUsers = userBatch
+      .map(b => usersAll.filter(col("batch_id") === b)).getOrElse(usersAll)
       .filter(col("user_risk_score") >= 0.55)
       .select(col("user_id"))
+    val prodUsers = spark.table("user_product_edges")
+      .groupBy(col("parent_asin"))
+      .agg(countDistinct(col("user_id")).as("total_user_cnt"))
     val userRisk = spark.table("user_product_edges")
       .join(badUsers, Seq("user_id"))
       .groupBy(col("parent_asin"))
       .agg(countDistinct(col("user_id")).as("bad_user_cnt"))
-      .select(col("parent_asin"), col("bad_user_cnt"))
 
     // 评论突增（日评论量相对 30 日基线）
     val daily = spark.table("v_daily_product_features")
@@ -70,13 +92,16 @@ object ProductRiskJob {
       .join(anom, Seq("parent_asin"), "left")
       .join(dup, Seq("parent_asin"), "left")
       .join(userRisk, Seq("parent_asin"), "left")
+      .join(prodUsers, Seq("parent_asin"), "left")
       .join(burst, Seq("parent_asin"), "left")
       .na.fill(0.0)
 
     val withRatio = joined
       .withColumn("anomaly_ratio", col("anomaly_cnt") / greatest(col("review_count"), lit(1)))
       .withColumn("duplicate_ratio", col("dup_cnt") / greatest(col("review_count"), lit(1)))
-      .withColumn("user_risk_ratio", col("bad_user_cnt") / greatest(col("review_count"), lit(1)))
+      // 异常用户率：异常用户数 / 该商品不同用户数（不是评论数）
+      .withColumn("user_risk_ratio",
+        col("bad_user_cnt") / greatest(col("total_user_cnt"), lit(1)))
       .withColumn("low_rating_ratio", col("low_rating_ratio"))
       .withColumn("rating_variance_score", least(col("rating_variance") / 4.0, lit(1.0)))
       .withColumn("burst_score", least(col("burst_p95") / 5.0, lit(1.0)))

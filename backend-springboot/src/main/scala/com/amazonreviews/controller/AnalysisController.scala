@@ -328,7 +328,9 @@ class AnalysisController(hive: HiveService) {
   // ---------- 实验八 实时预警 ----------
   @GetMapping(Array("/alerts"))
   def alerts(): String = {
-    val path = "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"
+    val path = sys.props.getOrElse("flink.alerts.path",
+      sys.env.getOrElse("FLINK_ALERTS_PATH",
+        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl"))
     val lines =
       try {
         val src = scala.io.Source.fromFile(path, "UTF-8")

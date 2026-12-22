@@ -68,7 +68,8 @@ object ReviewStatsJob {
         lit(null).cast("double").as("rating_variance"),
         lit(null).cast("string").as("parent_asin"))
       .union(globalRating.select($"scope", lit("all").as("rating_bucket"),
-        lit(null).cast("bigint").as("review_count"), lit(null).cast("double").as("ratio"),
+        col("total_reviews").cast("bigint").as("review_count"),
+        lit(null).cast("double").as("ratio"),
         $"avg_rating", $"low_rating_ratio", $"high_rating_ratio",
         lit(null).cast("double").as("rating_variance"), lit(null).cast("string").as("parent_asin")))
       .union(productRating.select($"scope", lit("all").as("rating_bucket"),

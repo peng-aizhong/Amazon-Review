@@ -2,7 +2,7 @@ package com.amazonreviews.spark
 
 import org.apache.spark.ml.feature.VectorAssembler
 import org.apache.spark.ml.regression.{LinearRegression, RandomForestRegressor}
-import org.apache.spark.sql.{SparkSession}
+import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.expressions.Window
 
@@ -154,37 +154,44 @@ object ProductTrendJob {
     val lrMape = lrMapeOpt.getOrElse(Double.NaN)
     val rfMape = rfMapeOpt.getOrElse(Double.NaN)
 
-    // ---------- 下一月份预测（用每个商品最后 12 个月历史构造特征） ----------
+    // ---------- 下一月份预测：用最近 13 个月真实序列重算特征 ----------
+    // 训练行 t 的特征来自 t 之前；预测 t+1 也必须用「y(t) 及之前」构造，不能错位搬 lag 列
     val lastMonthPerProd = feat.groupBy(col("parent_asin"))
       .agg(max(col("m_idx")).as("last_idx"), max(col("month")).as("last_month"))
-    val histTail = feat
-      .withColumn("rank_from_end", row_number().over(
-        Window.partitionBy(col("parent_asin")).orderBy(col("m_idx").desc)))
-      .filter(col("rank_from_end") <= 12)
 
-    val futureFeat = histTail
+    val histSeq = feat
+      .withColumn("rk", row_number().over(
+        Window.partitionBy(col("parent_asin")).orderBy(col("m_idx").desc)))
+      .filter(col("rk") <= 13)
       .groupBy(col("parent_asin"))
-      .agg(
-        max(when(col("rank_from_end") === 1, col("lag_1"))).as("last_lag1"),
-        max(when(col("rank_from_end") === 1, col("lag_2"))).as("last_lag2"),
-        max(when(col("rank_from_end") === 1, col("lag_3"))).as("last_lag3"),
-        max(when(col("rank_from_end") === 1, col("lag_6"))).as("last_lag6"),
-        max(when(col("rank_from_end") === 1, col("lag_12"))).as("last_lag12"),
-        max(when(col("rank_from_end") === 1, col("rolling_mean_3"))).as("last_rm3"),
-        max(when(col("rank_from_end") === 1, col("rolling_mean_6"))).as("last_rm6"),
-        max(when(col("rank_from_end") === 1, col("rolling_mean_12"))).as("last_rm12"),
-        max(when(col("rank_from_end") === 1, col("monthly_review_count"))).as("last_actual"))
-      .na.fill(0.0)
-      .withColumn("f0", col("last_actual")) // 下月 lag_1 = 本月真实
-      .withColumn("f1", col("last_lag1"))
-      .withColumn("f2", col("last_lag2"))
-      .withColumn("f3", col("last_lag3"))
-      .withColumn("f4", col("last_lag12"))
-      .withColumn("f5", col("last_rm3"))
-      .withColumn("f6", col("last_rm6"))
-      .withColumn("f7", col("last_rm12"))
-      .withColumn("f8", (col("last_actual") - col("last_rm3")) / greatest(col("last_rm3"), lit(1.0)))
-      .withColumn("f9", (col("last_actual") - col("last_rm6")) / greatest(col("last_rm6"), lit(1.0)))
+      .agg(sort_array(collect_list(struct(
+        col("m_idx").as("mi"), col("monthly_review_count").as("yc")))).as("seq"))
+
+    val futureFeatUdf = udf { (seq: Seq[Row]) =>
+      val ys = seq.map(_.getAs[Double]("yc")).toArray
+      val n = ys.length
+      def at(k: Int): Double = if (k >= 0 && k < n) ys(k) else 0.0
+      val lag1 = at(n - 1)
+      val lag2 = at(n - 2)
+      val lag3 = at(n - 3)
+      val lag6 = at(n - 6)
+      val lag12 = at(n - 12)
+      val rm3 = if (n >= 3) ys.slice(n - 3, n).sum / 3.0 else 0.0
+      val rm6 = if (n >= 6) ys.slice(n - 6, n).sum / 6.0 else 0.0
+      val rm12 = if (n >= 12) ys.slice(n - 12, n).sum / 12.0 else 0.0
+      val g3 = (lag1 - rm3) / math.max(rm3, 1.0)
+      val g6 = (lag1 - rm6) / math.max(rm6, 1.0)
+      Seq(lag1, lag2, lag3, lag6, lag12, rm3, rm6, rm12, g3, g6).map(_.toDouble)
+    }
+
+    val futureFeat = histSeq
+      .withColumn("feats", futureFeatUdf(col("seq")))
+      .select(col("parent_asin"),
+        col("feats").getItem(0).as("f0"), col("feats").getItem(1).as("f1"),
+        col("feats").getItem(2).as("f2"), col("feats").getItem(3).as("f3"),
+        col("feats").getItem(4).as("f4"), col("feats").getItem(5).as("f5"),
+        col("feats").getItem(6).as("f6"), col("feats").getItem(7).as("f7"),
+        col("feats").getItem(8).as("f8"), col("feats").getItem(9).as("f9"))
 
     val futureAssembler = new VectorAssembler()
       .setInputCols(Array("f0","f1","f2","f3","f4","f5","f6","f7","f8","f9"))

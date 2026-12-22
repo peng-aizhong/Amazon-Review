@@ -110,11 +110,31 @@ def split_edges(n_edges: int, val_ratio: float = 0.1):
     return train_e, val_e, test_e
 
 
-def eval_auc(h: np.ndarray, src: np.ndarray, dst: np.ndarray, rng) -> float:
-    """链路预测 AUC：正样本=给定边，负样本=破坏目标端点（全节点均匀，与历史口径一致）。
+def sample_neg_dst(src: np.ndarray, n_users: int, n_nodes: int, rng,
+                   known: set, max_try: int = 8) -> np.ndarray:
+    """二部图负采样：目标必须是商品节点，且不与 src 构成已知真实边。"""
+    neg = rng.integers(n_users, n_nodes, size=len(src))
+    for _ in range(max_try):
+        bad = np.array([((int(s), int(d)) in known) or (int(s), int(d)) in known
+                        for s, d in zip(src, neg)], dtype=bool)
+        if not bad.any():
+            break
+        neg[bad] = rng.integers(n_users, n_nodes, size=int(bad.sum()))
+    return neg
+
+
+def eval_auc(h: np.ndarray, src: np.ndarray, dst: np.ndarray, rng,
+             n_users: int = 0, n_nodes: int = 0, known: set | None = None) -> float:
+    """链路预测 AUC：正样本=真实用户—商品边，负样本=用户×随机商品（非真实边）。
     h: 归一化后的节点嵌入 (n, d)；rng: np.random.Generator。"""
+    if n_nodes <= 0:
+        n_nodes = h.shape[0]
+    if n_users <= 0:
+        n_users = n_nodes // 2  # 回退：用户在前半段
     pos = (h[src] * h[dst]).sum(axis=1)
-    neg_d = rng.integers(0, h.shape[0], size=len(src))
+    if known is None:
+        known = set(zip(src.tolist(), dst.tolist()))
+    neg_d = sample_neg_dst(src, n_users, n_nodes, rng, known)
     neg = (h[src] * h[neg_d]).sum(axis=1)
     y = np.concatenate([np.ones(len(pos)), np.zeros(len(neg))])
     scores = np.concatenate([pos, neg])
@@ -130,10 +150,19 @@ def eval_auc(h: np.ndarray, src: np.ndarray, dst: np.ndarray, rng) -> float:
 
 
 def run_seed(seed: int, node_ids_np: np.ndarray, train_adj, train_deg_t,
-             splits, args, device: str) -> dict:
+             splits, args, device: str, n_users: int = 0,
+             known_train: set | None = None) -> dict:
     """单种子完整训练：训练 → 验证选模 → 测试 AUC。返回结果 dict（state 在 CPU）。"""
     tr_s, tr_d, va_s, va_d, te_s, te_d = splits  # 均为 numpy，评估用
     n = train_adj.shape[0]
+    if n_users <= 0:
+        # 二部图：用户节点 id < n_users，商品节点 id >= n_users
+        n_users = int(tr_s.max()) + 1 if len(tr_s) else n // 2
+    if known_train is None:
+        known_train = set(zip(tr_s.tolist(), tr_d.tolist()))
+    known_all = set(zip(
+        np.concatenate([tr_s, va_s, te_s]).tolist(),
+        np.concatenate([tr_d, va_d, te_d]).tolist()))
     torch.manual_seed(seed)  # 模型初始化与训练负采样随种子变化
     model = GraphSAGE(n).to(device)
     adj = train_adj.to(device)
@@ -153,7 +182,11 @@ def run_seed(seed: int, node_ids_np: np.ndarray, train_adj, train_deg_t,
         h = model(dev_ids, adj, deg)
         h = torch.nn.functional.normalize(h, dim=1)  # cosine 打分，防 logit 爆炸 NaN
         pos_score = (h[tr_s_t] * h[tr_d_t]).sum(dim=1)
-        neg_d = torch.randint(0, n, (len(tr_s_t),), device=device)
+        # 负采样：目标取商品节点 [n_users, n)，并避开训练真实边
+        neg_np = sample_neg_dst(
+            tr_s_t.detach().cpu().numpy(), n_users, n,
+            np.random.default_rng(seed + ep), known_train)
+        neg_d = torch.as_tensor(neg_np, dtype=torch.long, device=device)
         neg_score = (h[tr_s_t] * h[neg_d]).sum(dim=1)
         loss = bce(pos_score, torch.ones_like(pos_score)) + \
             bce(neg_score, torch.zeros_like(neg_score))
@@ -165,7 +198,8 @@ def run_seed(seed: int, node_ids_np: np.ndarray, train_adj, train_deg_t,
             model.eval()
             with torch.no_grad():
                 hv = torch.nn.functional.normalize(model(dev_ids, adj, deg), dim=1).cpu().numpy()
-            vacc = eval_auc(hv, va_s, va_d, np.random.default_rng(43))  # 每次检查点同一套负样本，跨轮次可比
+            vacc = eval_auc(hv, va_s, va_d, np.random.default_rng(43),
+                            n_users, n, known_all)  # 每次检查点同一套负样本
             if first_val_ep is None:
                 first_val_ep = ep + 1
             if vacc > best["auc"]:
@@ -180,7 +214,8 @@ def run_seed(seed: int, node_ids_np: np.ndarray, train_adj, train_deg_t,
     model.eval()
     with torch.no_grad():
         hf = torch.nn.functional.normalize(model(dev_ids, adj, deg), dim=1).cpu().numpy()
-    test_auc = eval_auc(hf, te_s, te_d, np.random.default_rng(42))
+    test_auc = eval_auc(hf, te_s, te_d, np.random.default_rng(42),
+                        n_users, n, known_all)
     if best["epoch"] == first_val_ep:
         print(f"[graphsage] WARN seed={seed}: val AUC 最优仍在首个检查点 "
               f"(epoch={first_val_ep})，训练可能未收敛，可增大 --epochs")
@@ -241,12 +276,13 @@ def main() -> int:
     splits = (tr_s, tr_d, va_s, va_d, te_s, te_d)
     print(f"[graphsage] split: train={len(train_e)} val={len(val_e)} test={len(test_e)}")
 
+    n_users = len(users)
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     results = []
     for seed in seeds:
         try:
             results.append(run_seed(seed, node_ids_np, train_adj, train_deg_t,
-                                    splits, args, device))
+                                    splits, args, device, n_users=n_users))
         except torch.cuda.OutOfMemoryError:
             if device != "cuda":
                 raise
@@ -255,7 +291,7 @@ def main() -> int:
             torch.cuda.empty_cache()
             device = "cpu"
             results.append(run_seed(seed, node_ids_np, train_adj, train_deg_t,
-                                    splits, args, device))
+                                    splits, args, device, n_users=n_users))
 
     # ---- 聚合（多种子）----
     aucs = np.array([r["test_auc"] for r in results])

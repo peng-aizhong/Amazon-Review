@@ -33,7 +33,7 @@ object FlinkAlertJob {
 
   case class ReviewEvent(
     user_id: String, parent_asin: String, rating: Double,
-    text: String, timestamp: Long)
+    text: String, timestamp: Long, event_timestamp: Long)
 
   case class WindowAlert(
     parent_asin: String, window_start: Long, window_end: Long,
@@ -78,19 +78,23 @@ object FlinkAlertJob {
     val events: DataStream[ReviewEvent] = raw.map(
       (line: String) => {
         val n = mapper.readTree(line)
+        val orig = n.path("timestamp").asLong(0L)
+        val evt = if (n.hasNonNull("event_timestamp")) n.path("event_timestamp").asLong(orig)
+        else orig
         ReviewEvent(
           n.path("user_id").asText(""),
           n.path("parent_asin").asText(""),
           n.path("rating").asDouble(0.0),
           n.path("text").asText(""),
-          n.path("timestamp").asLong(0L))
+          orig, evt)
       })
       .filter((e: ReviewEvent) => e.parent_asin != null && e.parent_asin.nonEmpty)
 
+    // 事件时间必须用演示 event_timestamp，不能再被原始 timestamp 覆盖
     val withWm: DataStream[ReviewEvent] = events.assignTimestampsAndWatermarks(
       WatermarkStrategy.forBoundedOutOfOrderness[ReviewEvent](Duration.ofSeconds(5))
         .withTimestampAssigner(new SerializableTimestampAssigner[ReviewEvent] {
-          override def extractTimestamp(e: ReviewEvent, r: Long): Long = e.timestamp
+          override def extractTimestamp(e: ReviewEvent, r: Long): Long = e.event_timestamp
         }))
 
     val keyed: KeyedStream[ReviewEvent, String] =

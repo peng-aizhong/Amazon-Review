@@ -68,26 +68,21 @@ object ProductRiskJob {
       .groupBy(col("parent_asin"))
       .agg(countDistinct(col("user_id")).as("bad_user_cnt"))
 
-    // 评论突增（日评论量相对 30 日基线）
+    // 评论突增：转成距 1970 的天数，rangeBetween(-30,-1) 即过去 30 个自然日
     val daily = spark.table("v_daily_product_features")
       .select(col("parent_asin"), col("review_date"), col("review_count").cast("double"))
-    val w = Window.partitionBy(col("parent_asin")).orderBy(col("review_date"))
-      .rowsBetween(-30, -1)
-    val burst = daily
-      .withColumn("baseline", avg(col("review_count")).over(w))
+    val dailyNum = daily
+      .withColumn("dnum", datediff(to_date(col("review_date")), lit("1970-01-01")))
+    val wNum = Window.partitionBy(col("parent_asin")).orderBy(col("dnum"))
+      .rangeBetween(-30L, -1L)
+    val burst = dailyNum
+      .withColumn("baseline", avg(col("review_count")).over(wNum))
       .withColumn("burst", when(col("baseline") > 0, col("review_count") / col("baseline")).otherwise(0.0))
       .groupBy(col("parent_asin"))
       .agg(percentile_approx(col("burst"), lit(0.95), lit(10000)).as("burst_p95"))
       .select(col("parent_asin"), col("burst_p95"))
 
-    // 社区关联：商品社区规模
-    val prodComm = spark.table("graph_node_results")
-      .filter(col("node_type") === "product")
-      .select(col("node_name").as("parent_asin"))
-    // 社区规模回填（无社区则 0）
-    val comm = spark.table("graph_community_results")
-      .select(col("community_id"), col("product_count"))
-
+    // 说明：社区特征暂未纳入评分（此前读取 graph_* 却未使用，已移除无效代码）
     val joined = prodFeat
       .join(anom, Seq("parent_asin"), "left")
       .join(dup, Seq("parent_asin"), "left")

@@ -42,9 +42,10 @@ object ReviewStatsJob {
       round(avg(when($"rating" >= 4, 1).otherwise(0)), 6).as("high_rating_ratio")
     ).withColumn("scope", lit("all"))
 
+    // ratio = 各区间评论数 / 全部评论数（sum 窗口，不是分组行数）
     val ratingDist = reviews.groupBy($"rating_bucket")
       .agg(count(lit(1)).as("review_count"))
-      .withColumn("ratio", $"review_count" / count(lit(1)).over())
+      .withColumn("ratio", $"review_count" / sum($"review_count").over())
       .withColumn("scope", lit("all"))
 
     val productRating = reviews.groupBy($"parent_asin")

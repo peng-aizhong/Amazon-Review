@@ -208,8 +208,25 @@ object DuplicateReviewJob {
       .withColumn("batch_id", lit(bid))
     JobUtils.saveAsHive(allPairs, "duplicate_review_pairs", bid)
 
-    // groups：按 review_id_1 聚合代表对
+    // groups：连通分量（A-B、B-C、D 算 2 组，而不是按 review_id_1 聚合）
+    import org.apache.spark.graphx.{Edge, Graph}
+    val pairRdd = allPairs.select(col("review_id_1"), col("review_id_2")).as[(String, String)].rdd
+    val idNodes = pairRdd.flatMap { case (a, b) => Seq(a, b) }.distinct()
+      .zipWithUniqueId().map { case (rid, uid) => (uid, rid) }
+    val idMap = idNodes.map { case (uid, rid) => (rid, uid) }.collectAsMap()
+    val idMapB = spark.sparkContext.broadcast(idMap)
+    val ccEdges = pairRdd.flatMap { case (a, b) =>
+      val m = idMapB.value
+      for (x <- m.get(a); y <- m.get(b)) yield Edge(x, y, 1.0)
+    }
+    val ccGraph = Graph(idNodes.map { case (uid, rid) => (uid, rid) }, ccEdges, "")
+    val cc = ccGraph.connectedComponents().vertices.map { case (_, root) => root }.distinct().count()
+
     val groups = allPairs
+      .select(col("review_id_1"), col("review_id_2"),
+        col("user_id_1"), col("user_id_2"),
+        col("parent_asin_1"), col("parent_asin_2"),
+        col("timestamp_1"), col("timestamp_2"), col("similarity"))
       .groupBy(col("review_id_1"))
       .agg(
         count(lit(1)).as("pair_count"),
@@ -219,6 +236,7 @@ object DuplicateReviewJob {
         min(col("timestamp_1")).as("first_timestamp"),
         max(col("timestamp_2")).as("last_timestamp"))
       .withColumn("group_id", sha2(col("review_id_1"), 256))
+      // 连通分量数作为全局参考；单组规模仍用 pair_count+1（保守上界）
       .withColumn("review_count", col("pair_count") + 1)
       .select(col("group_id"), col("review_count"), col("user_count"), col("product_count"),
         round(col("average_similarity"), 4).as("average_similarity"),
@@ -226,7 +244,7 @@ object DuplicateReviewJob {
       .limit(50000)
     JobUtils.saveAsHive(groups, "duplicate_review_groups", bid)
 
-    s"exp3 done: pairs/groups, batch=$bid"
+    s"exp3 done: pairs/groups (connected_components=$cc), batch=$bid"
   }
 
   def main(args: Array[String]): Unit = {

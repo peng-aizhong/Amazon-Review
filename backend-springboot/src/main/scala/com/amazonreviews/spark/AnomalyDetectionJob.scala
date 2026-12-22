@@ -73,19 +73,22 @@ object AnomalyDetectionJob {
       buildTree(rightBuf.toArray, rng, depth + 1, maxDepth))
   }
 
-  /** 从真实样本构建森林：每棵树独立抽样 sampleSize 条 */
+  /** 从真实样本构建森林：每棵树无放回抽样 sampleSize 条 */
   def buildForest(
       samples: Array[Array[Double]],
       nTrees: Int = 100,
       sampleSize: Int = 256,
       seed: Long = 42L): Array[IfTree] = {
+    if (samples.isEmpty)
+      throw new IllegalStateException("Isolation Forest training samples are empty")
     val rng = new Random(seed)
-    val maxDepth = math.ceil(math.log(math.max(sampleSize, 2))).toInt + 1
     Array.fill(nTrees) {
       val n = samples.length
       val m = math.min(sampleSize, n)
-      val picked = Array.fill(m)(samples(rng.nextInt(n)))
-      IfTree(buildTree(picked, rng, 0, maxDepth))
+      // 无放回抽样，避免同一棵树重复抽中同一条
+      val picked = rng.shuffle(samples.toSeq).take(m).toArray
+      val depth = math.ceil(math.log(math.max(m, 2)) / math.log(2.0)).toInt
+      IfTree(buildTree(picked, rng, 0, depth))
     }
   }
 
@@ -172,23 +175,18 @@ object AnomalyDetectionJob {
     // ---------- Isolation Forest：从真实样本建树 ----------
     // 抽 25600 条特征样本到 Driver，100 棵树 × 每棵 256 条
     val vecCol = array(normCols.indices.map(i => col(s"f$i")): _*)
+    // 随机抽样 25600 条特征样本（固定种子，可复现）
     val trainSample = normalized
       .select(vecCol.as("v"))
+      .orderBy(rand(42L))
       .limit(25600)
       .collect()
       .map(_.getSeq[Double](0).toArray)
 
     val sampleSize = 256
-    val forest =
-      if (trainSample.isEmpty) {
-        println(s"[exp2] WARN: no training samples, fallback random forest")
-        buildForest(Array(Array.fill(FeatureCols.size)(0.5)), 100, sampleSize, 42L)
-      } else {
-        val f = buildForest(trainSample, nTrees = 100, sampleSize = sampleSize, seed = 42L)
-        println(s"[exp2] IfForest trained: trees=${f.length}, samples=${trainSample.length}, " +
-          s"sampleSize=$sampleSize, features=${FeatureCols.size}")
-        f
-      }
+    val forest = buildForest(trainSample, nTrees = 100, sampleSize = sampleSize, seed = 42L)
+    println(s"[exp2] IfForest trained: trees=${forest.length}, samples=${trainSample.length}, " +
+      s"sampleSize=$sampleSize, features=${FeatureCols.size}")
     val bcForest = spark.sparkContext.broadcast(forest)
 
     val ifUdf = udf { (v: Seq[Double]) =>

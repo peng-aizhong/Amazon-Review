@@ -1,7 +1,11 @@
+# 统一数据/分析目录（与 Windows 本机直跑共用同一份数据）：
+#   Windows 默认：D:\AmazonReviews\data\collect\processed_bak、D:\AmazonReviews\data\analysis
+#   Docker 覆盖：/app/data、/analysis（见下方 environment / volumes）
 services:
   backend:
     build:
       context: ./backend-springboot
+    image: amazon-review-backend:latest
     container_name: amazon-review-backend
     restart: unless-stopped
     environment:
@@ -10,6 +14,7 @@ services:
       AMAZON_ANALYSIS_DIR: /analysis
       AMAZON_EXPERIMENTS_DIR: /app/experiments
       AMAZON_OUTPUT_DIR: /analysis/output
+      SPARK_LOCAL_DIR: /analysis/spark-tmp
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPARK_MASTER: local[2]
       LLM_API_KEY: ${LLM_API_KEY:-}
@@ -17,7 +22,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
     volumes:
-      - ../data/collect/processed:/app/data:ro
+      # 与本机 SparkConfig 默认数据目录一致（processed_bak 是完整数据）
+      - ./data/collect/processed_bak:/app/data:ro
       - ./experiments:/app/experiments:ro
       - analysis-data:/analysis
     ports:
@@ -78,10 +84,13 @@ services:
     restart: "no"
 
   alert-worker:
-    image: amazon-review-deploy-backend:latest
+    # 复用 backend 构建出的镜像，避免再从 Docker Hub 拉不存在的仓库
+    image: amazon-review-backend:latest
     container_name: amazon-review-alert-worker
     restart: unless-stopped
     depends_on:
+      backend:
+        condition: service_started
       kafka-init:
         condition: service_completed_successfully
     environment:

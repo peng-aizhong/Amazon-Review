@@ -61,6 +61,7 @@ export default {
   ragAsk: (body) => post('/rag/ask', body),
   ragStatus: () => get('/rag/status'),
   ragBuild: () => post('/rag/build', {}),
+  ragSearchProducts: (q, limit) => get('/rag/products/search', { q, limit }),
   alerts: () => get('/data/alerts'),
   // GraphSAGE 实验指标
   experiments: () => get('/experiments')

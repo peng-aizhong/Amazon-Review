@@ -25,12 +25,27 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
       val node = mapper.readTree(body)
       val question = node.path("question").asText("")
       val topK = Math.min(20, Math.max(3, node.path("topK").asInt(8)))
-      val result = service.ask(question, topK)
+      val sessionId = node.path("session_id").asText("")
+      val contextAsin = node.path("context_asin").asText("")
+      val result = service.ask(question, topK, sessionId, contextAsin)
       ApiResponse.ok(mapper.writeValueAsString(result))
     } catch {
       case e: Throwable =>
         ApiResponse.err(400, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
     }
+  }
+
+  /** 商品名模糊搜索（用户记不住 ASIN 时点选用） */
+  @GetMapping(Array("/products/search"))
+  def searchProducts(@RequestParam(name = "q") q: String,
+                     @RequestParam(name = "limit", defaultValue = "8") limit: Int): String = {
+    val items = service.searchProducts(q, Math.min(20, limit))
+    ApiResponse.ok(ApiResponse.arr(items.map { m =>
+      Map(
+        "parent_asin" -> m.getOrElse("parent_asin", ""),
+        "product_title" -> m.getOrElse("product_title", "")
+      )
+    }))
   }
 
   @GetMapping(Array("/status"))

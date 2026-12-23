@@ -36,14 +36,20 @@ object SentimentClassificationJob {
     "satisfying", "flawless", "favorite", "premium", "smooth", "responsive", "durable",
     "beautiful", "elegant", "helpful", "friendly", "professional", "affordable", "bargain",
     "glad", "enjoy", "enjoyed", "impressed", "phenomenal", "incredible", "terrific",
-    "delightful", "exceptional", "remarkable", "magnificent", "praise", "highly", "definitely"
+    "delightful", "exceptional", "remarkable", "magnificent", "praise", "highly", "definitely",
+    "well", "fine", "decent", "handy", "convenient", "useful", "practical", "functional",
+    "must-have", "must", "quality", "awesome", "cool", "neat", "slick", "sleek", "compact",
+    "lightweight", "portable", "versatile", "flexible", "reliable", "dependable", "consistent",
+    "accurate", "precise", "sharp", "vivid", "bright", "loud", "powerful", "robust", "tough",
+    "seamless", "effortless", "intuitive", "user-friendly", "ergonomic", "well-made",
+    "well-built", "solidly", "sturdily", "smoothly", "flawlessly", "perfectly"
   )
   private val NegWords: Set[String] = Set(
-    "bad", "terrible", "horrible", "awful", "worst", "hate", "hated", "poor",
+    "bad", "terrible", "horrible", "awful", "worst", "hate", "hated", "poor", "poorly",
     "disappointing", "disappointed", "disappoint", "disappointment", "junk", "garbage",
     "trash", "waste", "useless", "broken", "broke", "defect", "defective", "damaged",
     "faulty", "fail", "failed", "failure", "problem", "problems", "issue", "issues",
-    "return", "returned", "refund", "scam", "fraud", "fake", "cheap", "flimsy",
+    "return", "returned", "refund", "scam", "fraud", "fake", "cheap", "cheaply", "flimsy",
     "unreliable", "uncomfortable", "slow", "noisy", "blurry", "ugly", "awkward",
     "confusing", "difficult", "annoying", "annoyed", "frustrating", "frustrated",
     "angry", "upset", "regret", "regretted", "unfortunately", "lacking", "lack",
@@ -51,7 +57,16 @@ object SentimentClassificationJob {
     "freeze", "frozen", "dead", "died", "overheating", "glitchy", "buggy", "unusable",
     "unacceptable", "dreadful", "atrocious", "pathetic", "ridiculous", "absurd",
     "misleading", "deceptive", "disaster", "nightmare", "horrendous", "barely",
-    "sadly", "unfortunately"
+    "sadly", "unfortunately", "crap", "crappy", "silly", "pointless", "worthless",
+    "flaw", "flawed", "fatiguing", "tiring", "exhausting", "painful", "struggle",
+    "trouble", "troublesome", "tedious", "boring", "dull", "bland", "flat", "weak",
+    "fragile", "brittle", "shoddy", "poorly-made", "overpriced", "ripoff", "rip-off",
+    "jam", "jamming", "stuck", "sticking", "clog", "clogging", "leak", "leaking",
+    "crack", "cracked", "split", "tear", "torn", "worn", "wear", "wearing",
+    "rust", "rusty", "corrode", "corroded", "warp", "warped", "bend", "bent",
+    "snap", "snapped", "shatter", "shattered", "smash", "smashed", "dent", "dented",
+    "scratch", "scratched", "scuff", "scuffed", "fade", "faded", "stain", "stained",
+    "smell", "smelly", "odor", "stench", "stink", "stinks", "reeks"
   )
   private val Negations: Set[String] = Set(
     "not", "no", "never", "neither", "nobody", "nothing", "nor", "cannot", "cant",
@@ -94,8 +109,18 @@ object SentimentClassificationJob {
   /** 词典打分：带否定翻转和程度副词加权。返回大致在 [-n, n] 的极性分 */
   def lexiconScore(text: String): Double = {
     if (text == null) return 0.0
-    val words = text.toLowerCase.split("[^a-z']+").filter(_.length > 1)
+    val lower = text.toLowerCase
+    val words = lower.split("[^a-z']+").filter(_.length > 1)
     var score = 0.0
+    // 否定短语整体处理（比单词级否定更准）
+    val negPhrases = Seq("not well", "not worth", "not much", "not so much", "not great",
+      "not good", "not easy", "not clear", "not compatible", "not work", "not working",
+      "not recommended", "not happy", "not satisfied", "not what", "except for",
+      "only problem", "only issue", "only complaint", "the only thing", "my only")
+    negPhrases.foreach { p =>
+      if (lower.contains(p)) score -= 1.5
+    }
+    // "not worth" / "except for" 之后的正面词要打折
     var i = 0
     while (i < words.length) {
       val w = words(i)
@@ -114,6 +139,11 @@ object SentimentClassificationJob {
           j -= 1
           checked += 1
         }
+        // "except for" / "only" 之后的正面词不算（褒中带贬）
+        val before = words.take(i).mkString(" ")
+        if (polarity > 0 && (before.endsWith("except for") || before.endsWith("only thing")
+            || before.endsWith("only problem") || before.endsWith("only issue")))
+          polarity = 0.0
         if (negated) polarity = -polarity * 1.3
         score += polarity * boost
       }

@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path, Paths}
 
 import org.apache.lucene.analysis.standard.StandardAnalyzer
 import org.apache.lucene.document._
-import org.apache.lucene.index.{IndexWriter, IndexWriterConfig, Term, VectorSimilarityFunction}
+import org.apache.lucene.index.{DirectoryReader, IndexWriter, IndexWriterConfig, Term, VectorSimilarityFunction}
 import org.apache.lucene.store.FSDirectory
 import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.functions._
@@ -32,9 +32,13 @@ object RagCorpusBuilder {
     val embed = EmbeddingService.get()
     val parts = scala.collection.mutable.ArrayBuffer[String]()
 
-    parts += buildProducts(spark, embed)
-    parts += buildAnalysis(spark, embed)
-    parts += buildReviews(spark, embed)
+    // DONE 标记：已完成的集合跳过重建（重启/重跑不浪费已建索引）
+    if (isDone("products")) parts += "products=skip"
+    else { parts += buildProducts(spark, embed); markDone("products") }
+    if (isDone("analysis")) parts += "analysis=skip"
+    else { parts += buildAnalysis(spark, embed); markDone("analysis") }
+    if (isDone("reviews")) parts += "reviews=skip"
+    else { parts += buildReviews(spark, embed); markDone("reviews") }
 
     // 元信息：记录向量实现，防止查询端用错向量空间
     val meta = s"""{"model":"${embed.modelName}","dim":${embed.dimension},"built_at":"${java.time.Instant.now()}"}"""
@@ -43,6 +47,11 @@ object RagCorpusBuilder {
     val secs = (System.currentTimeMillis() - t0) / 1000
     s"rag index built in ${secs}s: " + parts.mkString("; ")
   }
+
+  private def isDone(name: String): Boolean =
+    Files.exists(IndexRoot.resolve(name).resolve("DONE"))
+  private def markDone(name: String): Unit =
+    Files.write(IndexRoot.resolve(name).resolve("DONE"), Array.emptyByteArray)
 
   // ---------- 商品知识库 ----------
   private def buildProducts(spark: SparkSession, embed: EmbeddingService): String = {
@@ -119,8 +128,30 @@ object RagCorpusBuilder {
         |FROM reviews WHERE text IS NOT NULL AND length(text) > 0""".stripMargin)
     val total = df.count()
 
-    // IndexWriter 不可序列化：在 Driver 端流式消费分区（toLocalIterator 不一次性物化）
-    val writer = newWriter("reviews")
+    // 断点续建：读已有 id 集合，跳过已入索引的评论（内存 ~30MB/50 万条）
+    val existing = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Boolean]()
+    try {
+      if (DirectoryReader.indexExists(FSDirectory.open(IndexRoot.resolve("reviews")))) {
+        val reader = DirectoryReader.open(FSDirectory.open(IndexRoot.resolve("reviews")))
+        val it = reader.leaves().iterator()
+        while (it.hasNext) {
+          val ctx = it.next()
+          val ids = ctx.reader().terms("id")
+          if (ids != null) {
+            val terms = ids.iterator()
+            var t = terms.next()
+            while (t != null) {
+              existing.put(t.utf8ToString(), java.lang.Boolean.TRUE)
+              t = terms.next()
+            }
+          }
+        }
+        reader.close()
+      }
+    } catch { case e: Throwable => System.err.println(s"[rag] resume scan fail: ${e.getMessage}") }
+    if (!existing.isEmpty) System.err.println(s"[rag] reviews resume: ${existing.size} already indexed")
+
+    val writer = newWriter("reviews", append = !existing.isEmpty)
     var done = 0
     var vecCount = 0
     var lastCommit = 0
@@ -141,12 +172,15 @@ object RagCorpusBuilder {
         if (done % 20000 < 128) System.err.println(s"[rag] reviews vec-indexed: $done / $total")
       }
       df.toLocalIterator().asScala.foreach { r =>
-        val vec = shouldVectorize(r)
-        if (vec) buf += r
-        else { writer.addDocument(reviewDoc(r, None)); done += 1 }
-        if (buf.size >= 128) flush()
-        if (done - lastCommit >= 5000) { writer.commit(); lastCommit = done }
-        if (done % 50000 < 1) System.err.println(s"[rag] reviews indexed: $done / $total (vec=$vecCount)")
+        val rid = "rev:" + reviewId(r)
+        if (!existing.containsKey(rid)) {
+          val vec = shouldVectorize(r)
+          if (vec) buf += r
+          else { writer.addDocument(reviewDoc(r, None)); done += 1 }
+          if (buf.size >= 128) flush()
+          if (done - lastCommit >= 5000) { writer.commit(); lastCommit = done }
+          if (done % 50000 < 1) System.err.println(s"[rag] reviews indexed: $done / $total (vec=$vecCount)")
+        }
       }
       flush()
       writer.commit()
@@ -267,11 +301,12 @@ object RagCorpusBuilder {
         new org.apache.lucene.codecs.lucene99.Lucene99HnswVectorsFormat(8, 40)
     }
 
-  private def newWriter(name: String): IndexWriter = {
+  private def newWriter(name: String, append: Boolean = false): IndexWriter = {
     val dir = IndexRoot.resolve(name)
     Files.createDirectories(dir)
     val cfg = new IndexWriterConfig(new StandardAnalyzer())
-    cfg.setOpenMode(IndexWriterConfig.OpenMode.CREATE)
+    cfg.setOpenMode(if (append) IndexWriterConfig.OpenMode.CREATE_OR_APPEND
+                    else IndexWriterConfig.OpenMode.CREATE)
     cfg.setRAMBufferSizeMB(256)
     cfg.setCodec(TunedCodec)
     new IndexWriter(FSDirectory.open(dir), cfg)

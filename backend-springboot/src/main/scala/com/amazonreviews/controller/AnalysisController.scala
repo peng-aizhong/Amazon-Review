@@ -388,7 +388,10 @@ class AnalysisController(hive: HiveService) {
   def sentimentMismatches(): String = ok(q(
     """SELECT m.parent_asin, COALESCE(p.title, m.parent_asin) product_title,
       |  m.rating, m.actual_sentiment, m.predicted_sentiment,
-      |  m.positive_probability, m.confidence, m.review_date,
+      |  m.positive_probability, m.confidence,
+      |  COALESCE(m.review_focus, 'single_product') review_focus,
+      |  m.lexicon_total,
+      |  m.review_date,
       |  m.title review_title, m.text_preview, m.model_name
       |FROM sentiment_mismatch_examples m
       |LEFT JOIN products p ON m.parent_asin=p.parent_asin

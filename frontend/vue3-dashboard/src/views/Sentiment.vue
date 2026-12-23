@@ -46,12 +46,17 @@
     </div>
 
     <div class="panel">
-      <h3>高置信度“文本—星级”不一致案例</h3>
+      <h3>文本预测 ≠ 星级弱标签：高置信度案例</h3>
+      <p class="dim" style="margin:6px 0 12px">
+        弱标签由星级映射（4–5 星=正面，1–2 星=负面），不是人工标注情感。
+        模型特征 = TF-IDF + <strong>词典/结构分</strong>（标题、开头、结论句、Pros/Cons 计数，带否定翻转）。
+        「词典分」为结构规则给出的极性分（负=负面、正=正面），与模型对照可看出是否被词袋带偏。
+      </p>
       <table>
         <thead>
           <tr>
-            <th>商品</th><th>星级</th><th>实际弱标签</th><th>文本预测</th>
-            <th>正面概率</th><th>置信度</th><th>评论标题与正文</th>
+            <th>商品</th><th>星级</th><th>弱标签</th><th>文本预测</th>
+            <th>正面概率</th><th>置信度</th><th>词典分</th><th>评论结构</th><th>评论标题与正文</th>
           </tr>
         </thead>
         <tbody>
@@ -62,6 +67,10 @@
             <td><span class="tag" :class="r.predicted_sentiment === 'positive' ? 'low' : 'high'">{{ sentiment(r.predicted_sentiment) }}</span></td>
             <td>{{ pct(r.positive_probability) }}</td>
             <td>{{ pct(r.confidence) }}</td>
+            <td :class="Number(r.lexicon_total) > 0 ? 'lex-pos' : 'lex-neg'">{{ fmtLex(r.lexicon_total) }}</td>
+            <td>
+              <span class="tag" :class="focusClass(r.review_focus)">{{ focusText(r.review_focus) }}</span>
+            </td>
             <td class="dim review-text">
               <strong>{{ r.review_title }}</strong><br>{{ r.text_preview }}
             </td>
@@ -85,8 +94,23 @@ const chartRef = ref(null)
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const pct = (v) => { const n = Number(v); return Number.isFinite(n) ? `${(n * 100).toFixed(2)}%` : v }
 const arr = (d) => Array.isArray(d) ? d : []
-const modelName = (v) => v === 'logistic_regression' ? '逻辑回归' : v === 'naive_bayes' ? '朴素贝叶斯' : v
+const modelName = (v) => {
+  if (!v) return '-'
+  if (v.includes('logistic_regression')) return '逻辑回归+结构规则'
+  if (v.includes('naive_bayes')) return '朴素贝叶斯'
+  return v
+}
 const sentiment = (v) => v === 'positive' ? '正面' : v === 'negative' ? '负面' : v
+const focusText = (v) => {
+  switch (v) {
+    case 'switched_product': return '换产品（先贬后褒别家）'
+    case 'starts_negative': return '开头负面'
+    case 'mentions_other_product': return '提到其他产品'
+    default: return '单一产品'
+  }
+}
+const focusClass = (v) => v === 'switched_product' ? 'high' : v === 'starts_negative' ? 'mid' : 'low'
+const fmtLex = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(1) : v }
 const bestModel = computed(() => metrics.value.length ? modelName(metrics.value[0].model) : '-')
 
 onMounted(async () => {
@@ -137,4 +161,10 @@ onMounted(async () => {
 .chart { height: 260px; margin-bottom: 8px; }
 .pname { display: inline-block; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .review-text { max-width: 520px; white-space: normal; line-height: 1.5; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
+.tag.low { background: #dcfce7; color: #166534; }
+.tag.high { background: #fee2e2; color: #991b1b; }
+.tag.mid { background: #fef3c7; color: #92400e; }
+.lex-pos { color: #166534; font-weight: 600; }
+.lex-neg { color: #991b1b; font-weight: 600; }
 </style>

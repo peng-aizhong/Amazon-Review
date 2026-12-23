@@ -37,12 +37,15 @@ object SentimentClassificationJob {
     "beautiful", "elegant", "helpful", "friendly", "professional", "affordable", "bargain",
     "glad", "enjoy", "enjoyed", "impressed", "phenomenal", "incredible", "terrific",
     "delightful", "exceptional", "remarkable", "magnificent", "praise", "highly", "definitely",
-    "well", "fine", "decent", "handy", "convenient", "useful", "practical", "functional",
-    "must-have", "must", "quality", "awesome", "cool", "neat", "slick", "sleek", "compact",
+    "well", "decent", "handy", "convenient", "useful", "practical", "functional",
+    "must-have", "must", "quality", "cool", "neat", "slick", "sleek", "compact",
     "lightweight", "portable", "versatile", "flexible", "reliable", "dependable", "consistent",
-    "accurate", "precise", "sharp", "vivid", "bright", "loud", "powerful", "robust", "tough",
+    "accurate", "precise", "vivid", "bright", "loud", "powerful", "robust", "tough",
     "seamless", "effortless", "intuitive", "user-friendly", "ergonomic", "well-made",
-    "well-built", "solidly", "sturdily", "smoothly", "flawlessly", "perfectly"
+    "well-built", "solidly", "sturdily", "smoothly", "flawlessly", "perfectly",
+    // 注意：sharp/fine/well 已移除或降权——「too sharp」「fine lines」在产品评测中常为负面
+    "genuine", "authentic", "original", "sturdy", "solid", "thick", "soft", "comfortable",
+    "spacious", "roomy", "generous", "ample", "sufficient", "adequate", "reasonable"
   )
   private val NegWords: Set[String] = Set(
     "bad", "terrible", "horrible", "awful", "worst", "hate", "hated", "poor", "poorly",
@@ -110,17 +113,26 @@ object SentimentClassificationJob {
   def lexiconScore(text: String): Double = {
     if (text == null) return 0.0
     val lower = text.toLowerCase
+    // 保留原始大小写用于 ALL CAPS 检测
+    val rawWords = text.split("[^A-Za-z']+").filter(_.length > 1)
     val words = lower.split("[^a-z']+").filter(_.length > 1)
     var score = 0.0
-    // 否定短语整体处理（比单词级否定更准）
+    // 否定短语整体处理
     val negPhrases = Seq("not well", "not worth", "not much", "not so much", "not great",
       "not good", "not easy", "not clear", "not compatible", "not work", "not working",
       "not recommended", "not happy", "not satisfied", "not what", "except for",
-      "only problem", "only issue", "only complaint", "the only thing", "my only")
+      "only problem", "only issue", "only complaint", "the only thing", "my only",
+      "not the greatest", "not the best", "not the worst", "worth more than",
+      "rather than", "instead of", "hard to", "too sharp", "too fine", "too thick",
+      "too thin", "too big", "too small", "too loud", "too quiet", "too slow")
     negPhrases.foreach { p =>
-      if (lower.contains(p)) score -= 1.5
+      if (lower.contains(p)) score -= 2.0
     }
-    // "not worth" / "except for" 之后的正面词要打折
+    // 对比短语：A is worth more than B → B 是差的
+    if (lower.contains("worth more than")) score -= 2.0
+    if (lower.contains("better off")) score -= 1.5
+    // ALL CAPS 强调：全大写词的情感加权 1.5 倍
+    val capsSet = rawWords.filter(w => w.length >= 2 && w == w.toUpperCase).map(_.toLowerCase).toSet
     var i = 0
     while (i < words.length) {
       val w = words(i)
@@ -130,16 +142,16 @@ object SentimentClassificationJob {
       if (polarity != 0.0) {
         var negated = false
         var boost = 1.0
+        if (capsSet.contains(w)) boost = 1.5  // ALL CAPS 强调
         var j = i - 1
         var checked = 0
         while (j >= 0 && checked < 3) {
           val prev = words(j)
           if (Negations.contains(prev)) { negated = true }
-          else if (Intensifiers.contains(prev)) boost = 1.4
+          else if (Intensifiers.contains(prev)) boost *= 1.4
           j -= 1
           checked += 1
         }
-        // "except for" / "only" 之后的正面词不算（褒中带贬）
         val before = words.take(i).mkString(" ")
         if (polarity > 0 && (before.endsWith("except for") || before.endsWith("only thing")
             || before.endsWith("only problem") || before.endsWith("only issue")))
@@ -149,7 +161,8 @@ object SentimentClassificationJob {
       }
       i += 1
     }
-    score
+    // 分数封顶：防止长文本累积出极端值
+    math.max(-15.0, math.min(15.0, score))
   }
 
   /** 评论结构特征：标题/开头/结论/Pros-Cons 计数 */
@@ -217,8 +230,9 @@ object SentimentClassificationJob {
     // 结论句/正文用「产品话题过滤」后的分，避免物流/客服吐槽污染产品情感
     val cs = productOnlyScore(conclusion)
     val bs = productOnlyScore(bodyAll)
-    // 标题/结论权重高：它们才是作者的判决
-    val total = 2.0 * ts + 1.6 * os + 2.2 * cs + 0.5 * bs + 0.4 * (prosCount - consCount)
+    // 标题/结论权重高：它们才是作者的判决；总分封顶 ±20
+    val total = math.max(-20.0, math.min(20.0,
+      2.0 * ts + 1.6 * os + 2.2 * cs + 0.5 * bs + 0.4 * (prosCount - consCount)))
     ReviewShape(ts, os, cs, bs, prosCount, consCount, total)
   } catch {
     case _: Throwable => ReviewShape(0, 0, 0, 0, 0, 0, 0)
@@ -633,6 +647,9 @@ object SentimentClassificationJob {
           .otherwise(lit(0.35)))
       .withColumn("p_final",
         col("w_lex") * col("p_lexicon_final") + (lit(1.0) - col("w_lex")) * col("p_model"))
+      // 置信度 = 模型与词典一致程度（两路同向→高，分歧→低）
+      .withColumn("confidence",
+        round(lit(1.0) - abs(col("p_model") - col("p_lexicon_final")) * lit(0.8), 6))
       .select(
         col("user_id"),
         col("parent_asin"),
@@ -644,6 +661,7 @@ object SentimentClassificationJob {
         round(col("p_model"), 6).as("positive_probability_model"),
         round(col("p_lexicon"), 6).as("positive_probability_lexicon"),
         round(col("p_final"), 6).as("positive_probability"),
+        col("confidence"),
         col("lexicon_total"),
         col("review_focus")
       )
@@ -658,10 +676,6 @@ object SentimentClassificationJob {
       .withColumn(
         "mismatch",
         col("actual_sentiment") =!= col("predicted_sentiment")
-      )
-      .withColumn(
-        "confidence",
-        round(abs(col("positive_probability") - lit(0.5)) * lit(2.0), 6)
       )
       .withColumn("model_name", lit(bestModelName + "+lexicon_ensemble"))
       .withColumn("batch_id", lit(bid))

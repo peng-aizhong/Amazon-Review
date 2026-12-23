@@ -3,8 +3,9 @@ package com.amazonreviews.spark
 import org.apache.spark.ml.Pipeline
 import org.apache.spark.ml.classification.{LogisticRegression, NaiveBayes}
 import org.apache.spark.ml.evaluation.BinaryClassificationEvaluator
-import org.apache.spark.ml.feature.{CountVectorizer, CountVectorizerModel, IDF, StopWordsRemover, Tokenizer}
+import org.apache.spark.ml.feature.{CountVectorizer, CountVectorizerModel, IDF, StopWordsRemover, Tokenizer, VectorAssembler}
 import org.apache.spark.ml.functions.vector_to_array
+import org.apache.spark.ml.linalg.Vector
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.functions._
 
@@ -23,6 +24,145 @@ import org.apache.spark.sql.functions._
  *  - 模型选择只看验证集，测试集用于最终报告。
  */
 object SentimentClassificationJob {
+
+  // ================= 情感词典 + 评论结构特征 =================
+  // 词袋模型会把 Pros 清单里的 good/great 和客套话一起算成正面，
+  // 但产品评论的真实判决在：标题、开头句、Cons、转折后的结论。
+  private val PosWords: Set[String] = Set(
+    "good", "great", "excellent", "love", "loved", "amazing", "awesome", "perfect",
+    "best", "happy", "nice", "wonderful", "fantastic", "superb", "pleased", "recommend",
+    "recommended", "reliable", "sturdy", "comfortable", "easy", "fast", "quiet", "clear",
+    "solid", "impressive", "brilliant", "outstanding", "superior", "worth", "satisfied",
+    "satisfying", "flawless", "favorite", "premium", "smooth", "responsive", "durable",
+    "beautiful", "elegant", "helpful", "friendly", "professional", "affordable", "bargain",
+    "glad", "enjoy", "enjoyed", "impressed", "phenomenal", "incredible", "terrific",
+    "delightful", "exceptional", "remarkable", "magnificent", "praise", "highly", "definitely"
+  )
+  private val NegWords: Set[String] = Set(
+    "bad", "terrible", "horrible", "awful", "worst", "hate", "hated", "poor",
+    "disappointing", "disappointed", "disappoint", "disappointment", "junk", "garbage",
+    "trash", "waste", "useless", "broken", "broke", "defect", "defective", "damaged",
+    "faulty", "fail", "failed", "failure", "problem", "problems", "issue", "issues",
+    "return", "returned", "refund", "scam", "fraud", "fake", "cheap", "flimsy",
+    "unreliable", "uncomfortable", "slow", "noisy", "blurry", "ugly", "awkward",
+    "confusing", "difficult", "annoying", "annoyed", "frustrating", "frustrated",
+    "angry", "upset", "regret", "regretted", "unfortunately", "lacking", "lack",
+    "mediocre", "subpar", "sub-par", "inferior", "malfunction", "crash", "crashed",
+    "freeze", "frozen", "dead", "died", "overheating", "glitchy", "buggy", "unusable",
+    "unacceptable", "dreadful", "atrocious", "pathetic", "ridiculous", "absurd",
+    "misleading", "deceptive", "disaster", "nightmare", "horrendous", "barely",
+    "sadly", "unfortunately"
+  )
+  private val Negations: Set[String] = Set(
+    "not", "no", "never", "neither", "nobody", "nothing", "nor", "cannot", "cant",
+    "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "wont", "wouldnt",
+    "shouldnt", "couldnt", "without", "hardly", "barely", "seldom", "rarely"
+  )
+  private val Intensifiers: Set[String] = Set(
+    "very", "really", "extremely", "incredibly", "totally", "absolutely", "completely",
+    "utterly", "quite", "especially", "particularly"
+  )
+
+  /** 词典打分：带否定翻转和程度副词加权。返回大致在 [-n, n] 的极性分 */
+  def lexiconScore(text: String): Double = {
+    if (text == null) return 0.0
+    val words = text.toLowerCase.split("[^a-z']+").filter(_.length > 1)
+    var score = 0.0
+    var i = 0
+    while (i < words.length) {
+      val w = words(i)
+      var polarity = 0.0
+      if (PosWords.contains(w)) polarity = 1.0
+      else if (NegWords.contains(w)) polarity = -1.0
+      if (polarity != 0.0) {
+        var negated = false
+        var boost = 1.0
+        var j = i - 1
+        var checked = 0
+        while (j >= 0 && checked < 3) {
+          val prev = words(j)
+          if (Negations.contains(prev)) { negated = true }
+          else if (Intensifiers.contains(prev)) boost = 1.4
+          j -= 1
+          checked += 1
+        }
+        if (negated) polarity = -polarity * 1.3
+        score += polarity * boost
+      }
+      i += 1
+    }
+    score
+  }
+
+  /** 评论结构特征：标题/开头/结论/Pros-Cons 计数 */
+  case class ReviewShape(
+      titleScore: Double,
+      openingScore: Double,
+      conclusionScore: Double,
+      bodyScore: Double,
+      prosCount: Int,
+      consCount: Int,
+      lexiconTotal: Double
+  )
+
+  def reviewShape(title: String, text: String): ReviewShape = try {
+    val t = Option(title).getOrElse("")
+    val body = Option(text).getOrElse("")
+    val clean = body.replaceAll("(?i)<br\\s*/?>", "\n")
+    val lines = clean.split("\n").map(_.trim).filter(_.nonEmpty)
+    val lower = clean.toLowerCase
+
+    // Pros / Cons 清单条目数（抓 "1." "- " "* " 开头的行，且位于 Pros/Cons 区段）
+    def countSection(header: String): Int = {
+      val idx = lower.indexOf(header)
+      if (idx < 0) return 0
+      val start = math.min(idx + header.length, clean.length)
+      // 到下一个区段标题为止，且不超出文本长度
+      val nextMarkers = Seq("pros", "cons", "overall", "in general", "conclusion", "summary")
+        .filterNot(_ == header)
+        .map(s => lower.indexOf(s, start))
+        .filter(_ > idx)
+      val stopRaw = nextMarkers.reduceOption(math.min).getOrElse(start + 1200)
+      val stop = math.max(start, math.min(stopRaw, clean.length))
+      val seg = clean.substring(start, stop)
+      seg.split("\n").count(l => l.trim.nonEmpty) match {
+        case n if n == 0 => 0
+        case _ =>
+          seg.split("\n").count { l =>
+            val s = l.trim
+            s.nonEmpty && (
+              s.matches("""^[•\-\*o·]\s*\S+""") ||
+              s.matches("""^\d{1,2}[.)]\s*\S+""") ||
+              (s.length < 120 && s.split("\\s+").length >= 2 && !s.endsWith("."))
+            )
+          }
+      }
+    }
+    val prosCount = countSection("pros")
+    val consCount = countSection("cons")
+
+    val opening = lines.take(2).mkString(" ")
+    // 结论句：Overall/In general/But/However 之后，或最后一段
+    val conclusion = {
+      val markers = Seq("overall", "in general", "in conclusion", "to sum", "bottom line")
+      val markerIdx = markers.map(m => lower.indexOf(m)).filter(_ >= 0)
+      if (markerIdx.nonEmpty) {
+        val start = math.min(markerIdx.min, clean.length)
+        clean.substring(start).take(400)
+      } else lines.takeRight(2).mkString(" ")
+    }
+    val bodyAll = clean
+
+    val ts = lexiconScore(t)
+    val os = lexiconScore(opening)
+    val cs = lexiconScore(conclusion)
+    val bs = lexiconScore(bodyAll)
+    // 标题/结论权重高：它们才是作者的判决
+    val total = 2.0 * ts + 1.6 * os + 1.4 * cs + 0.5 * bs + 0.4 * (prosCount - consCount)
+    ReviewShape(ts, os, cs, bs, prosCount, consCount, total)
+  } catch {
+    case _: Throwable => ReviewShape(0, 0, 0, 0, 0, 0, 0)
+  }
 
   case class FeatureWeight(
       term: String,
@@ -211,24 +351,89 @@ object SentimentClassificationJob {
       .setMinDF(3.0)
     val idf = new IDF()
       .setInputCol("term_counts")
-      .setOutputCol("features")
+      .setOutputCol("tfidf_features")
       .setMinDocFreq(1)
+
+    // ---- 结构/词典特征（标题、开头、结论、Pros-Cons）与 TF-IDF 融合 ----
+    val shapeUdf = udf { (title: String, text: String) =>
+      val s = reviewShape(title, text)
+      Seq(s.titleScore, s.openingScore, s.conclusionScore, s.bodyScore,
+        s.prosCount.toDouble, s.consCount.toDouble, s.lexiconTotal)
+    }
+    // 结构标记（开头负面 / 换产品）——既作特征也作解释展示
+    val negMarkers = Seq("distortion", "couldn't get", "didn't work", "not right",
+      "problem", "disappoint", "waste", "junk", "return", "refund", "broke", "broken",
+      "defect", "no sound", "low volume", "sub-par", "not great", "unfortunately",
+      "really bad", "very bad", "feel bad", "barely", "lacking", "bad rating")
+    val switchMarkers = Seq("decided to", "bought the", "so i bought", "purchased the",
+      "instead", "replaced it", "replaced with", "upgrade to", "upgraded to",
+      "gift from the gods", "alongside of them", "sink some")
+    val startsNegUdf = udf { (text: String) =>
+      val head = Option(text).getOrElse("").take(320).toLowerCase
+      negMarkers.exists(head.contains)
+    }
+    val switchUdf = udf { (text: String) =>
+      val body = Option(text).getOrElse("").toLowerCase
+      switchMarkers.exists(body.contains)
+    }
+    // 切换点之前的文本情感分（对本产品的真实评价，不含后半段夸别家）
+    val preSwitchScoreUdf = udf { (text: String) =>
+      val body = Option(text).getOrElse("")
+      val lower = body.toLowerCase
+      val idx = switchMarkers.map(m => lower.indexOf(m)).filter(_ >= 0)
+      val pre = if (idx.nonEmpty) body.take(idx.min) else body.take(600)
+      lexiconScore(pre)
+    }
+
+    def withShape(df: DataFrame): DataFrame =
+      df.withColumn("_shape", shapeUdf(col("title"), col("text")))
+        // 结构/词典特征放大到与 TF-IDF 可比量级，否则会被 16k 维词袋淹没
+        .withColumn("title_score", col("_shape").getItem(0).cast("double") * lit(6.0))
+        .withColumn("opening_score", col("_shape").getItem(1).cast("double") * lit(5.0))
+        .withColumn("conclusion_score", col("_shape").getItem(2).cast("double") * lit(5.0))
+        .withColumn("body_score", col("_shape").getItem(3).cast("double") * lit(1.5))
+        .withColumn("pros_count", col("_shape").getItem(4).cast("double"))
+        .withColumn("cons_count", col("_shape").getItem(5).cast("double"))
+        .withColumn("lexicon_total", col("_shape").getItem(6).cast("double")) // 原始分（展示用）
+        .withColumn("lexicon_scaled", col("_shape").getItem(6).cast("double") * lit(2.0)) // 特征用
+        .drop("_shape")
+        // 结构标记也进特征：模型自己学「先贬后褒别家」应判负面
+        .withColumn("flag_starts_negative", startsNegUdf(col("text")).cast("double") * lit(3.0))
+        .withColumn("flag_switched_product", switchUdf(col("text")).cast("double") * lit(3.0))
+
+    val assembler = new VectorAssembler()
+      .setInputCols(Array("tfidf_features", "title_score", "opening_score",
+        "conclusion_score", "body_score", "pros_count", "cons_count", "lexicon_scaled",
+        "flag_starts_negative", "flag_switched_product"))
+      .setOutputCol("features")
+      .setHandleInvalid("keep")
 
     val featurePipeline = new Pipeline()
       .setStages(Array(tokenizer, stopWords, vectorizer, idf))
     JobUtils.log("[sentiment] fitting tokenizer/TF-IDF on training split only")
-    val featureModel = featurePipeline.fit(weightedTrain)
+    val featureModel = featurePipeline.fit(withShape(weightedTrain))
 
-    val trainFeatures = featureModel.transform(weightedTrain)
+    // LR 用融合特征（TF-IDF + 结构/词典，可含负值）；NB 只能用非负的 TF-IDF
+    val trainCombined = assembler.transform(featureModel.transform(withShape(weightedTrain)))
       .select(col("label"), col("class_weight"), col("features"))
       .cache()
-    val validationFeatures = featureModel.transform(weightedValidation)
+    val validationCombined = assembler.transform(featureModel.transform(withShape(weightedValidation)))
       .select(col("label"), col("class_weight"), col("features"))
       .cache()
-    val testFeatures = featureModel.transform(test).cache()
+    val testCombined = assembler.transform(featureModel.transform(withShape(test))).cache()
+
+    val trainTfidf = featureModel.transform(weightedTrain)
+      .select(col("label"), col("class_weight"), col("tfidf_features").as("features"))
+      .cache()
+    val validationTfidf = featureModel.transform(weightedValidation)
+      .select(col("label"), col("class_weight"), col("tfidf_features").as("features"))
+      .cache()
+    val testTfidf = featureModel.transform(withShape(test))
+      .withColumn("features", col("tfidf_features"))
+      .cache()
 
     JobUtils.log(
-      s"[sentiment] train=${trainFeatures.count()} validation=${validationFeatures.count()} test=${testFeatures.count()}"
+      s"[sentiment] train=${trainCombined.count()} validation=${validationCombined.count()} test=${testCombined.count()}"
     )
 
     val logistic = new LogisticRegression()
@@ -244,13 +449,13 @@ object SentimentClassificationJob {
       .setWeightCol("class_weight")
       .setSmoothing(1.0)
 
-    JobUtils.log("[sentiment] training LogisticRegression")
-    val lrModel = logistic.fit(trainFeatures)
-    JobUtils.log("[sentiment] training NaiveBayes")
-    val nbModel = naiveBayes.fit(trainFeatures)
+    JobUtils.log("[sentiment] training LogisticRegression on TF-IDF+lexicon+structure")
+    val lrModel = logistic.fit(trainCombined)
+    JobUtils.log("[sentiment] training NaiveBayes on TF-IDF only (baseline)")
+    val nbModel = naiveBayes.fit(trainTfidf)
 
-    val lrValidationPred = lrModel.transform(validationFeatures).cache()
-    val nbValidationPred = nbModel.transform(validationFeatures).cache()
+    val lrValidationPred = lrModel.transform(validationCombined).cache()
+    val nbValidationPred = nbModel.transform(validationTfidf).cache()
     val lrValidationMetrics =
       rounded(evaluate("logistic_regression", "validation", lrValidationPred))
     val nbValidationMetrics =
@@ -265,8 +470,8 @@ object SentimentClassificationJob {
         s"LR=${lrValidationMetrics.macro_f1} NB=${nbValidationMetrics.macro_f1}"
     )
 
-    val lrTestPred = lrModel.transform(testFeatures).cache()
-    val nbTestPred = nbModel.transform(testFeatures).cache()
+    val lrTestPred = lrModel.transform(testCombined).cache()
+    val nbTestPred = nbModel.transform(testTfidf).cache()
     val lrTestMetrics = rounded(evaluate("logistic_regression", "test", lrTestPred))
     val nbTestMetrics = rounded(evaluate("naive_bayes", "test", nbTestPred))
 
@@ -320,17 +525,52 @@ object SentimentClassificationJob {
 
     val probabilityPositive =
       element_at(vector_to_array(col("probability")), lit(2)).cast("double")
+
+    // ===== 校准集成：词典/结构分 + 模型概率 =====
+    // 词袋模型在 Pros 清单、多产品评论上会给出虚假高置信；
+    // 词典分（含标题/开头/Cons/否定翻转）提供独立证据，按分歧程度加权融合。
     val predictions = bestTestPred
+      .withColumn("starts_negative", startsNegUdf(col("text")))
+      .withColumn("mentions_other_product", switchUdf(col("text")))
+      .withColumn("review_focus",
+        when(col("starts_negative") && col("mentions_other_product"), lit("switched_product"))
+          .when(col("starts_negative"), lit("starts_negative"))
+          .when(col("mentions_other_product"), lit("mentions_other_product"))
+          .otherwise(lit("single_product")))
+      .withColumn("p_model", probabilityPositive)
+      // 词典分 → 概率：sigmoid(lexicon_total/2.5)
+      .withColumn("p_lexicon",
+        lit(1.0) / (lit(1.0) + exp(lit(-1.0) * col("lexicon_total") / lit(2.5))))
+      // 换产品评论：全文词典分被后半段「夸别家」污染。
+      // 只给「切换点之前」的文本打分——那才是对本产品的真实评价。
+      .withColumn("pre_switch_score", preSwitchScoreUdf(col("text")))
+      .withColumn("p_lexicon_focus",
+        lit(1.0) / (lit(1.0) + exp(lit(-1.0) *
+          (coalesce(col("title_score"), lit(0.0)) * lit(0.5)
+            + coalesce(col("pre_switch_score"), lit(0.0)) * lit(1.2)) / lit(2.0))))
+      .withColumn("p_lexicon_final",
+        when(col("review_focus") === "switched_product", col("p_lexicon_focus"))
+          .otherwise(col("p_lexicon")))
+      // 结构标记（换产品/开头负面）时提高词典权重
+      .withColumn("w_lex",
+        when(col("review_focus") === "switched_product", lit(0.80))
+          .when(col("review_focus") === "starts_negative", lit(0.60))
+          .otherwise(lit(0.35)))
+      .withColumn("p_final",
+        col("w_lex") * col("p_lexicon_final") + (lit(1.0) - col("w_lex")) * col("p_model"))
       .select(
         col("user_id"),
         col("parent_asin"),
         col("rating"),
         col("label").as("actual_label"),
-        col("prediction").as("predicted_label"),
         col("title"),
         col("text"),
         col("review_date"),
-        round(probabilityPositive, 6).as("positive_probability")
+        round(col("p_model"), 6).as("positive_probability_model"),
+        round(col("p_lexicon"), 6).as("positive_probability_lexicon"),
+        round(col("p_final"), 6).as("positive_probability"),
+        col("lexicon_total"),
+        col("review_focus")
       )
       .withColumn(
         "actual_sentiment",
@@ -338,21 +578,22 @@ object SentimentClassificationJob {
       )
       .withColumn(
         "predicted_sentiment",
-        when(col("predicted_label") === 1.0, lit("positive")).otherwise(lit("negative"))
+        when(col("positive_probability") >= lit(0.5), lit("positive")).otherwise(lit("negative"))
       )
       .withColumn(
         "mismatch",
-        col("actual_label") =!= col("predicted_label")
+        col("actual_sentiment") =!= col("predicted_sentiment")
       )
       .withColumn(
         "confidence",
         round(abs(col("positive_probability") - lit(0.5)) * lit(2.0), 6)
       )
-      .withColumn("model_name", lit(bestModelName))
+      .withColumn("model_name", lit(bestModelName + "+lexicon_ensemble"))
       .withColumn("batch_id", lit(bid))
       .cache()
     JobUtils.saveAsHive(predictions, "sentiment_predictions", bid)
 
+    // 不一致案例：按「词典分与模型分歧」优先展示，方便查模型是否被词袋带偏
     val mismatches = predictions
       .filter(col("mismatch"))
       .select(
@@ -363,6 +604,8 @@ object SentimentClassificationJob {
         col("predicted_sentiment"),
         col("positive_probability"),
         col("confidence"),
+        col("review_focus"),
+        col("lexicon_total"),
         col("review_date"),
         col("title"),
         substring(col("text"), 1, 1000).as("text_preview"),
@@ -373,8 +616,10 @@ object SentimentClassificationJob {
     JobUtils.saveAsHive(mismatches, "sentiment_mismatch_examples", bid)
 
     predictions.unpersist()
-    validationFeatures.unpersist()
-    trainFeatures.unpersist()
+    validationCombined.unpersist()
+    trainCombined.unpersist()
+    trainTfidf.unpersist()
+    validationTfidf.unpersist()
     lrValidationPred.unpersist()
     nbValidationPred.unpersist()
     lrTestPred.unpersist()

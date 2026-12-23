@@ -8,8 +8,26 @@
       <div class="chips">
         <span v-for="(ex, i) in examples" :key="i" class="chip" @click="question = ex">{{ ex }}</span>
       </div>
+
+      <div class="search-row">
+        <input v-model="prodQuery" class="ask-input" placeholder="不记得商品编号？输入商品名搜索（如：weather radio / 蓝牙耳机）"
+               @input="debouncedSearch" />
+        <button class="btn-ghost" :disabled="!prodQuery.trim()" @click="searchProds">搜索商品</button>
+      </div>
+      <div class="prod-list" v-if="prodResults.length">
+        <div v-for="p in prodResults" :key="p.parent_asin" class="prod-item" @click="selectProduct(p)">
+          <span class="mono">{{ p.parent_asin }}</span> {{ p.product_title }}
+        </div>
+      </div>
+      <div class="ctx-chip" v-if="context.asin">
+        <span class="tag low">当前商品</span>
+        <span class="mono">{{ context.asin }}</span>
+        <span class="dim">{{ (context.title || '').slice(0, 50) }}</span>
+        <span class="chip" @click="clearContext">✕ 清除</span>
+      </div>
+
       <div class="ask-row">
-        <input v-model="question" class="ask-input" placeholder="例如：B00YT6XQSE 这款商品有哪些主要问题？"
+        <input v-model="question" class="ask-input q-input" placeholder="例如：这款商品有哪些主要问题？（选定商品后可直接这么问）"
                @keyup.enter="ask" />
         <button class="btn-primary" :disabled="loading" @click="ask">{{ loading ? '检索中…' : '提问' }}</button>
       </div>
@@ -87,11 +105,20 @@ const error = ref('')
 const result = ref(null)
 const status = ref(null)
 
+// 多轮会话：记住上文商品，"这款商品"自动指代
+const sessionId = 's-' + Math.random().toString(36).slice(2, 10)
+const context = ref({ asin: '', title: '' })
+
+// 商品搜索点选（用户记不住 ASIN）
+const prodQuery = ref('')
+const prodResults = ref([])
+let searchTimer = null
+
 const examples = [
-  'B00YT6XQSE 这款商品有哪些主要问题？',
-  '用户对这款商品的续航评价怎么样？',
-  '这款商品是否存在质量问题？',
-  '为什么推荐这款商品？'
+  '这款商品有哪些主要问题？',
+  '用户对续航的评价怎么样？',
+  '它的音质好不好',
+  '这款商品存在质量风险吗？'
 ]
 
 const intentMap = {
@@ -107,13 +134,40 @@ function primaryImage(p) {
   return hit ? (hit.image_url || hit.hi_res || hit.thumb) : ''
 }
 
+function debouncedSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(searchProds, 400)
+}
+async function searchProds() {
+  const q = prodQuery.value.trim()
+  if (!q) { prodResults.value = []; return }
+  try { prodResults.value = await api.ragSearchProducts(q, 8) } catch (e) { prodResults.value = [] }
+}
+function selectProduct(p) {
+  context.value = { asin: p.parent_asin, title: p.product_title }
+  prodResults.value = []
+  prodQuery.value = ''
+}
+function clearContext() { context.value = { asin: '', title: '' } }
+
 async function ask() {
   const q = question.value.trim()
   if (!q) return
   loading.value = true
   error.value = ''
   try {
-    result.value = await api.ragAsk({ question: q, topK: 8 })
+    result.value = await api.ragAsk({
+      question: q, topK: 8,
+      session_id: sessionId,
+      context_asin: context.value.asin
+    })
+    // 回答后自动记住商品，下一轮"这款/它"直接沿用
+    if (result.value.context_asin) {
+      context.value = {
+        asin: result.value.context_asin,
+        title: result.value.context_title || context.value.title
+      }
+    }
   } catch (e) {
     error.value = e.message || String(e)
   } finally {
@@ -128,6 +182,13 @@ onMounted(async () => {
 
 <style scoped>
 .ask-panel .ask-row { display: flex; gap: 10px; margin-top: 10px; }
+.search-row { display: flex; gap: 10px; margin: 10px 0 6px; }
+.btn-ghost { padding: 8px 14px; border: 1px solid var(--border, #d0d7de); border-radius: 8px; background: #fff; cursor: pointer; }
+.btn-ghost:disabled { opacity: .5; cursor: default; }
+.prod-list { border: 1px solid var(--border, #d0d7de); border-radius: 8px; max-height: 220px; overflow: auto; }
+.prod-item { padding: 8px 12px; cursor: pointer; font-size: 13px; border-bottom: 1px solid var(--border, #eef1f4); }
+.prod-item:hover { background: #f6f8fa; }
+.ctx-chip { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 6px 10px; background: #f0f6ff; border-radius: 8px; font-size: 12px; }
 .ask-input { flex: 1; padding: 10px 12px; border: 1px solid var(--border, #d0d7de); border-radius: 8px; font-size: 14px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .chip { padding: 4px 10px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; cursor: pointer; color: #57606a; }

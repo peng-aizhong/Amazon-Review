@@ -51,8 +51,18 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     Intent(asins, kind, keywords, lowRating && kind != "compare")
   }
 
+  // ---------- 会话记忆（多轮对话：记住上文商品，"这款/它"自动指代） ----------
+  private val sessions = new java.util.concurrent.ConcurrentHashMap[String, (String, String)]()
+
+  def sessionContext(sessionId: String): (String, String) =
+    if (sessionId == null || sessionId.isEmpty) ("", "")
+    else Option(sessions.get(sessionId)).getOrElse(("", ""))
+
+  def searchProducts(q: String, limit: Int): Seq[Map[String, String]] =
+    hive.searchProducts(q, limit)
+
   // ---------- 主入口 ----------
-  def ask(question: String, topK: Int = 8): ObjectNode = {
+  def ask(question: String, topK: Int = 8, sessionId: String = "", contextAsin: String = ""): ObjectNode = {
     val q = Option(question).map(_.trim).getOrElse("")
     if (q.isEmpty) throw new IllegalArgumentException("question 不能为空")
     val intent = parseIntent(q)
@@ -65,17 +75,29 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     var asinFilter = intent.asins.headOption.getOrElse("")
     val kw = QueryNormalizer.normalize(intent.keywords)
 
-    // 无 ASIN 时：① 用品类词/品牌词匹配商品标题定位目标商品（属性词不参与定位）
-    //             ② 含"这款商品"等指代词且定位失败 → 回答里明确要求提供 ASIN，不乱抓
-    val pronoun = Seq("这款", "该商品", "此商品", "这个商品", "it ", "this product")
+    // 商品定位优先级：问题内 ASIN > 用户点选商品(contextAsin) > 品类/品牌词匹配 > 会话上文
+    val pronoun = Seq("这款", "该商品", "此商品", "这个商品", "它", "it ", "this product")
       .exists(p => q.toLowerCase.contains(p))
     var locatedBy = ""
+    var fromContext = false
+    if (asinFilter.isEmpty && contextAsin.nonEmpty && contextAsin.matches("[A-Za-z0-9]{5,20}")) {
+      asinFilter = contextAsin.toUpperCase
+      locatedBy = "用户选择的商品"
+    }
     if (asinFilter.isEmpty) {
       val locWords = QueryNormalizer.locationTerms(q)
       val candidates = locWords.flatMap(w => hive.searchProducts(w, 2)).distinct
       candidates.headOption.foreach { c =>
         asinFilter = c.getOrElse("parent_asin", "")
         locatedBy = c.getOrElse("product_title", "")
+      }
+    }
+    if (asinFilter.isEmpty) {
+      val (lastAsin, lastTitle) = sessionContext(sessionId)
+      if (lastAsin.nonEmpty) {
+        asinFilter = lastAsin
+        locatedBy = lastTitle
+        fromContext = true
       }
     }
 
@@ -111,12 +133,18 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
 
     val answer = generateAnswer(q, intent, evidence, productCards, ambiguous, asinFilter, locatedBy)
 
-    // 补充说明：定位到的商品 / 评论索引尚未覆盖
+    // 补充说明：定位到的商品 / 会话沿用 / 评论索引尚未覆盖
     val notes = scala.collection.mutable.ArrayBuffer[String]()
-    if (locatedBy.nonEmpty) notes += s"（已根据问题关键词定位到商品：${locatedBy.take(60)}，如不对请提供 ASIN）"
+    if (fromContext) notes += s"（沿用上文商品：${locatedBy.take(50)}）"
+    else if (locatedBy.nonEmpty && locatedBy != "用户选择的商品")
+      notes += s"（已根据问题关键词定位到商品：${locatedBy.take(60)}，如不对请点选上方商品或提供 ASIN）"
     if (asinFilter.nonEmpty && reviewHits.isEmpty && !ambiguous)
       notes += "（该商品的评论证据暂未检索到——评论知识库 50 万条仍在构建中，或换个关键词试试）"
     val finalAnswer = answer._2 + (if (notes.nonEmpty) "\n\n" + notes.mkString("\n") else "")
+
+    // 记住本次商品，供下一轮"这款/它"指代
+    if (sessionId.nonEmpty && asinFilter.nonEmpty)
+      sessions.put(sessionId, (asinFilter, locatedBy))
 
     val root = mapper.createObjectNode()
     root.put("question", q)
@@ -124,6 +152,8 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     root.put("mode", answer._1)
     root.put("answer", finalAnswer)
     root.put("located_by", locatedBy)
+    root.put("context_asin", asinFilter)
+    root.put("context_title", locatedBy)
     root.put("generated_at", Instant.now().toString)
     root.put("embedding_model", embed.modelName)
     root.put("retrieval", "bm25+knn/rrf")
@@ -222,9 +252,10 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
   ): (String, String) = {
     if (ambiguous) {
       return ("extractive_fallback",
-        "问题中提到「这款商品」，但没有商品编号（ASIN），我无法确定您指的是哪一款，" +
-          "为避免张冠李戴，此处不做泛化推荐。请在问题里带上商品编号再问，例如：" +
-          "「B00176T9OY 这款商品有哪些主要问题？」也可以直接写商品英文名称让我定位。")
+        "问题中提到「这款商品」，但我还不知道您指的是哪一款。三种方式告诉我：" +
+          "① 在上方搜索框输入商品名，点选要问的商品；" +
+          "② 直接写商品英文名或品类品牌（如「JBL 蓝牙音箱」）；" +
+          "③ 提供商品编号（ASIN）。选定后再问，例如「这款商品有哪些主要问题？」")
     }
     if (evidence.isEmpty) {
       return ("extractive_fallback",

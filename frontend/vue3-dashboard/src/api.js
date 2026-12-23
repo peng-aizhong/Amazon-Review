@@ -45,6 +45,8 @@ export default {
   sentimentMetrics: () => get('/data/sentiment/metrics'),
   sentimentSummary: () => get('/data/sentiment/summary'),
   sentimentMismatches: () => get('/data/sentiment/mismatches'),
+  reviewText: (user_id, parent_asin, title) =>
+    get('/data/sentiment/review-text', { user_id, parent_asin, title }),
   clusterMetrics: () => get('/data/clusters/metrics'),
   clusterKEvaluation: () => get('/data/clusters/k-evaluation'),
   clusterSeedStability: () => get('/data/clusters/seed-stability'),

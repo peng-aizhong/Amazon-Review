@@ -387,6 +387,7 @@ class AnalysisController(hive: HiveService) {
   @GetMapping(Array("/sentiment/mismatches"))
   def sentimentMismatches(): String = ok(q(
     """SELECT m.parent_asin, COALESCE(p.title, m.parent_asin) product_title,
+      |  m.user_id,
       |  m.rating, m.actual_sentiment, m.predicted_sentiment,
       |  m.positive_probability, m.confidence,
       |  COALESCE(m.review_focus, 'single_product') review_focus,
@@ -396,6 +397,20 @@ class AnalysisController(hive: HiveService) {
       |FROM sentiment_mismatch_examples m
       |LEFT JOIN products p ON m.parent_asin=p.parent_asin
       |ORDER BY CAST(m.confidence AS DOUBLE) DESC LIMIT 30""".stripMargin))
+
+  /** 单条评论全文（前端展开查看） */
+  @GetMapping(Array("/sentiment/review-text"))
+  def sentimentReviewText(@RequestParam("user_id") userId: String,
+                          @RequestParam("parent_asin") asin: String,
+                          @RequestParam("title") title: String): String = {
+    val safeUser = userId.replace("'", "")
+    val safeAsin = asin.replace("'", "")
+    val safeTitle = title.replace("'", "")
+    ok(q(
+      s"""SELECT text FROM reviews
+         |WHERE user_id='$safeUser' AND parent_asin='$safeAsin'
+         |  AND title='$safeTitle' LIMIT 1""".stripMargin))
+  }
 
   // ---------- Spark MLlib 商品 KMeans 分群 ----------
   @GetMapping(Array("/clusters/metrics"))

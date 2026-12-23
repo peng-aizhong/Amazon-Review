@@ -72,6 +72,14 @@ object LocalCatalog {
       dataDir.resolve("user_product_edges.parquet")
     )
 
+    // 商品图片（RAG 商品卡片用）：仅存在于采集 processed 目录，按候选路径注册
+    Seq(
+      dataDir.resolve("product_images.parquet"),
+      dataDir.getParent.resolve("processed").resolve("product_images.parquet")
+    ).find(p => Files.exists(p)).foreach { p =>
+      spark.read.parquet(p.toUri.toString).createOrReplaceTempView("product_images")
+    }
+
     val csvOptions = Map("header" -> "true", "inferSchema" -> "false")
     spark.read.options(csvOptions).csv(dataDir.resolve("product_features.csv").toUri.toString)
       .createOrReplaceTempView("product_features")

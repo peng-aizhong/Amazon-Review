@@ -1,0 +1,145 @@
+<template>
+  <div>
+    <h2>RAG 智能问答</h2>
+    <p class="dim">基于混合检索（BM25 + 向量）的商品知识、评论证据与分析结果问答。结论均附证据编号，可回溯原文。</p>
+
+    <div class="panel ask-panel">
+      <h3>请输入问题</h3>
+      <div class="chips">
+        <span v-for="(ex, i) in examples" :key="i" class="chip" @click="question = ex">{{ ex }}</span>
+      </div>
+      <div class="ask-row">
+        <input v-model="question" class="ask-input" placeholder="例如：B00YT6XQSE 这款商品有哪些主要问题？"
+               @keyup.enter="ask" />
+        <button class="btn-primary" :disabled="loading" @click="ask">{{ loading ? '检索中…' : '提问' }}</button>
+      </div>
+      <div class="status-line dim" v-if="status">
+        知识库：商品 {{ status.index_counts.products }} · 评论 {{ status.index_counts.reviews }} ·
+        分析 {{ status.index_counts.analysis }} ｜ 向量：{{ status.embedding_model }} ｜
+        LLM：{{ status.llm_configured === 'true' ? '已配置' : '未配置（抽取式回答）' }}
+      </div>
+      <p class="err" v-if="error">{{ error }}</p>
+    </div>
+
+    <template v-if="result">
+      <div class="panel">
+        <h3>AI 分析结果
+          <span class="tag" :class="result.mode === 'external_llm' ? 'low' : 'medium'">
+            {{ result.mode === 'external_llm' ? '外部大模型' : '证据抽取式' }}
+          </span>
+          <span class="dim small">意图：{{ intentText(result.intent) }} ｜ 检索：{{ result.retrieval }}</span>
+        </h3>
+        <div class="answer">{{ result.answer }}</div>
+        <p class="dim small">{{ result.limitation }}</p>
+      </div>
+
+      <div class="panel" v-if="result.products && result.products.length">
+        <h3>检索到的商品信息</h3>
+        <div class="prod-card" v-for="(p, i) in result.products" :key="i">
+          <img v-if="primaryImage(p)" :src="primaryImage(p)" class="prod-img" :alt="p.title" />
+          <div class="prod-info">
+            <div class="prod-title">{{ p.title || p.asin }}</div>
+            <div class="dim mono">ASIN：{{ p.asin }}</div>
+            <div>
+              <span v-if="p.average_rating" class="tag low">★ {{ fmt(p.average_rating) }}</span>
+              <span v-if="p.rating_number" class="dim">{{ p.rating_number }} 条评论</span>
+              <span v-if="p.price" class="dim">价格 {{ p.price }}</span>
+              <span v-if="p.main_category" class="dim">{{ p.main_category }}</span>
+            </div>
+            <div class="dim small" v-if="p.store">品牌：{{ p.store }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>评论证据（{{ result.evidence.length }} 条）</h3>
+        <table>
+          <thead>
+            <tr><th>编号</th><th>类型</th><th>星级</th><th>日期</th><th>验证购买</th><th>标题/内容</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(e, i) in result.evidence" :key="e.id">
+              <td>证据{{ i + 1 }}</td>
+              <td><span class="tag" :class="e.doc_type === 'analysis' ? 'medium' : (Number(e.rating) <= 2 ? 'high' : 'low')">{{ e.source }}</span></td>
+              <td>{{ e.rating ? e.rating + ' 星' : '—' }}</td>
+              <td class="dim">{{ e.review_date || '—' }}</td>
+              <td class="dim">{{ e.verified_purchase || '—' }}</td>
+              <td class="evidence-text">
+                <div v-if="e.title" class="evi-title">{{ e.title }}</div>
+                <div>{{ e.body || e.text }}</div>
+                <div class="dim small mono">{{ e.id }}</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import api from '../api.js'
+
+const question = ref('')
+const loading = ref(false)
+const error = ref('')
+const result = ref(null)
+const status = ref(null)
+
+const examples = [
+  'B00YT6XQSE 这款商品有哪些主要问题？',
+  '用户对这款商品的续航评价怎么样？',
+  '这款商品是否存在质量问题？',
+  '为什么推荐这款商品？'
+]
+
+const intentMap = {
+  product_qa: '商品知识问答', review_evidence: '评论证据问答',
+  compare: '商品对比分析', risk: '商品质量风险分析', recommend: '推荐解释'
+}
+const intentText = (k) => intentMap[k] || k
+const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(1) : v }
+
+function primaryImage(p) {
+  const imgs = p.images || []
+  const hit = imgs.find(i => i.image_url) || imgs[0]
+  return hit ? (hit.image_url || hit.hi_res || hit.thumb) : ''
+}
+
+async function ask() {
+  const q = question.value.trim()
+  if (!q) return
+  loading.value = true
+  error.value = ''
+  try {
+    result.value = await api.ragAsk({ question: q, topK: 8 })
+  } catch (e) {
+    error.value = e.message || String(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(async () => {
+  try { status.value = await api.ragStatus() } catch (e) { /* 状态非关键 */ }
+})
+</script>
+
+<style scoped>
+.ask-panel .ask-row { display: flex; gap: 10px; margin-top: 10px; }
+.ask-input { flex: 1; padding: 10px 12px; border: 1px solid var(--border, #d0d7de); border-radius: 8px; font-size: 14px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.chip { padding: 4px 10px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; cursor: pointer; color: #57606a; }
+.chip:hover { background: #f6f8fa; }
+.status-line { margin-top: 8px; font-size: 12px; }
+.answer { white-space: pre-wrap; line-height: 1.8; font-size: 14px; background: #f6f8fa; border-radius: 8px; padding: 14px 16px; margin: 8px 0; }
+.prod-card { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border, #d0d7de); }
+.prod-img { width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--border, #d0d7de); border-radius: 8px; background: #fff; }
+.prod-info { display: flex; flex-direction: column; gap: 6px; }
+.prod-title { font-weight: 600; }
+.evidence-text { white-space: pre-wrap; line-height: 1.6; }
+.evi-title { font-weight: 600; }
+.small { font-size: 12px; }
+.err { color: #d1242f; }
+</style>

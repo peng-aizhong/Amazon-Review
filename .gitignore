@@ -40,3 +40,6 @@ venv/
 *.jsonl
 !experiments/*.json
 docs/
+
+# RAG embedding 模型（133MB+，勿提交）
+models/

@@ -195,8 +195,56 @@ curl http://localhost:8085/api/jobs/status
 | 商品风险评估 | `/risk` | 实验六 |
 | 商品趋势预测 | `/trend` | 实验七 |
 | 实时预警 | `/alert` | 实验八 |
+| RAG 智能问答 | `/rag` | 商品/评论知识检索 + 证据引用问答 |
 | 实验任务 | `/experiments` | 手动触发 Spark 作业 |
 | Hive 数据分析 | `/sql` | 实验九 SQL 工作台 |
+
+
+---
+
+## RAG 智能问答模块
+
+基于混合检索（Lucene BM25 + HNSW 向量）的电商商品知识问答与评论证据检索。
+
+**知识库**（构建后生成到 `data/rag_index/`）：
+
+| 索引 | 内容 | 规模 |
+|------|------|------|
+| products | 商品知识文档（标题/类别/评分/价格/特点/描述） | 21,164 |
+| reviews | 评论知识文档（一条评论一个文档，保留全部元数据） | 500,000 |
+| analysis | 分析结果报告（风险评估、趋势预测） | 依分析结果 |
+
+**技术栈**：Scala + Lucene 9（BM25 + HNSW 向量检索）+ ONNX Runtime（bge-small-en-v1.5，384 维）。
+向量库不依赖 Docker/Qdrant，Lucene 原生 HNSW 与 Spring Boot 同进程部署。
+
+**使用步骤**：
+
+```bash
+# 1) 准备 Embedding 模型（已下载到 models/，缺失时自动降级为哈希词袋）
+#    models/bge-small-en-v1.5/{model.onnx, vocab.txt}
+
+# 2) 构建知识库（首次约 20~40 分钟，50 万评论 CPU 向量化；异步执行）
+curl -X POST "http://localhost:8085/api/jobs/run?job=rag_build"
+
+# 3) 查看索引进度
+curl "http://localhost:8085/api/rag/status"
+
+# 4) 提问
+curl -X POST "http://localhost:8085/api/rag/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"B00YT6XQSE 这款商品有哪些主要问题？","topK":8}'
+```
+
+**问答能力**：商品知识问答 / 评论证据问答 / 商品对比分析 / 商品质量风险分析 / 推荐解释。
+回答只基于检索证据，附证据编号可回溯原文；未配置 `LLM_API_KEY` 时用抽取式回答（引用证据原文拼接，零编造）。
+
+**LLM 配置**（可选，OpenAI 兼容接口）：
+
+```bash
+export LLM_API_KEY=sk-xxx
+export LLM_API_BASE=https://api.deepseek.com/v1   # 默认
+export LLM_MODEL=deepseek-chat
+```
 
 ---
 

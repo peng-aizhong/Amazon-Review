@@ -81,11 +81,14 @@ class HybridRetriever {
     val bq = new BooleanQuery.Builder()
     val clean = queryText.replaceAll("[\\p{Punct}&&[^-]]", " ").trim
     if (clean.nonEmpty) {
-        val terms = clean.split("\\s+").filter(_.length > 1).take(24)
+        // 只取 ASCII 词项：中文虚词在英文索引里永不命中，白白挤占词位
+        val terms = clean.split("\\s+")
+          .filter(t => t.length > 1 && t.forall(c => c < 128 && c.isLetterOrDigit))
+          .map(_.toLowerCase).distinct.take(24)
         if (terms.nonEmpty) {
           val should = new BooleanQuery.Builder()
           terms.foreach { t =>
-            should.add(new BoostQuery(new TermQuery(new Term("text", t.toLowerCase)), 2.0f), BooleanClause.Occur.SHOULD)
+            should.add(new BoostQuery(new TermQuery(new Term("text", t)), 2.0f), BooleanClause.Occur.SHOULD)
           }
           bq.add(should.build(), BooleanClause.Occur.MUST)
         }

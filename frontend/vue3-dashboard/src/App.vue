@@ -46,6 +46,7 @@ const routes = [
   { path: '/explainability', meta: { title: '模型可解释性', icon: '⌕' } },
   { path: '/trend', meta: { title: '商品趋势预测', icon: '⌁' } },
   { path: '/alert', meta: { title: '实时预警', icon: '⚡' } },
+  { path: '/rag', meta: { title: 'RAG 智能问答', icon: '✦' } },
   { path: '/jobs', meta: { title: '实验任务', icon: '▶' } },
     { path: '/sql', meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]

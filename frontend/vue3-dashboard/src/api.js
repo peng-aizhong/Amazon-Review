@@ -57,6 +57,10 @@ export default {
   explainKMeans: () => get('/data/explain/kmeans'),
   aiStatus: () => get('/ai/status'),
   explainProductRisk: (body) => post('/ai/product-risk/explain', body),
+  // RAG 智能问答
+  ragAsk: (body) => post('/rag/ask', body),
+  ragStatus: () => get('/rag/status'),
+  ragBuild: () => post('/rag/build', {}),
   alerts: () => get('/data/alerts'),
   // GraphSAGE 实验指标
   experiments: () => get('/experiments')

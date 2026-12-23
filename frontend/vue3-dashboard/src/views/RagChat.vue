@@ -60,7 +60,8 @@
             <div class="dim mono">ASIN：{{ p.asin }}</div>
             <div>
               <span v-if="p.average_rating" class="tag low">★ {{ fmt(p.average_rating) }}</span>
-              <span v-if="p.rating_number" class="dim">{{ p.rating_number }} 条评论</span>
+              <span v-if="p.rating_number" class="dim">商品页 {{ p.rating_number }} 条评论</span>
+              <span v-if="p.dataset_review_count" class="dim">数据集收录 {{ p.dataset_review_count }} 条</span>
               <span v-if="p.price" class="dim">价格 {{ p.price }}</span>
               <span v-if="p.main_category" class="dim">{{ p.main_category }}</span>
             </div>

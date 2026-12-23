@@ -140,6 +140,14 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
       notes += s"（已根据问题关键词定位到商品：${locatedBy.take(60)}，如不对请点选上方商品或提供 ASIN）"
     if (asinFilter.nonEmpty && reviewHits.isEmpty && !ambiguous)
       notes += "（该商品的评论证据暂未检索到——评论知识库 50 万条仍在构建中，或换个关键词试试）"
+    // 数据集收录数 < 商品页评论数时，解释为什么证据少
+    productCards.headOption.foreach { pc =>
+      val pageTotal = scala.util.Try(pc.path("rating_number").asText("0").toDouble).getOrElse(0.0)
+      val inDataset = scala.util.Try(pc.path("dataset_review_count").asText("0").toDouble).getOrElse(0.0)
+      if (pageTotal > inDataset + 1 && inDataset > 0)
+        notes += s"（商品页显示 ${pageTotal.toInt} 条评论，但本数据集 50 万条抽样仅收录其中 ${inDataset.toInt} 条，" +
+          "以上证据来自已收录评论；评论少不等于商品口碑差）"
+    }
     val finalAnswer = answer._2 + (if (notes.nonEmpty) "\n\n" + notes.mkString("\n") else "")
 
     // 记住本次商品，供下一轮"这款/它"指代
@@ -207,6 +215,11 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
         n.put("main_category", r.getOrElse("main_category", ""))
       }
     } catch { case e: Throwable => System.err.println(s"[rag] product meta fail: ${e.getMessage}") }
+    // 数据集收录评论数（可能远小于商品页 rating_number）
+    try {
+      val cnt = hive.countOf(s"SELECT count(*) FROM reviews WHERE parent_asin='$asin'")
+      n.put("dataset_review_count", cnt.getOrElse("0"))
+    } catch { case e: Throwable => System.err.println(s"[rag] review count fail: ${e.getMessage}") }
     // 图片：product_images 表（恢复的商品图片）
     try {
       val imgs = hive.query(

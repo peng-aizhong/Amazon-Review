@@ -621,11 +621,15 @@ object SentimentClassificationJob {
       .withColumn("p_lexicon_final",
         when(col("review_focus") === "switched_product", col("p_lexicon_focus"))
           .otherwise(col("p_lexicon")))
-      // 结构标记（换产品/开头负面/服务吐槽）时提高词典权重
+      // 动态集成权重：词典分数绝对值越大越可信，接近 0 时信模型
+      // 基础 0.35（实测最优）；|lex|>=5 时升到 0.55；换产品/服务吐槽/开头负面时再加
+      .withColumn("lex_abs", abs(col("lexicon_total")))
       .withColumn("w_lex",
         when(col("review_focus") === "switched_product", lit(0.85))
           .when(col("is_service_complaint"), lit(0.85))
-          .when(col("review_focus") === "starts_negative", lit(0.60))
+          .when(col("review_focus") === "starts_negative" && col("lex_abs") >= lit(5.0), lit(0.65))
+          .when(col("lex_abs") >= lit(5.0), lit(0.55))
+          .when(col("review_focus") === "starts_negative", lit(0.50))
           .otherwise(lit(0.35)))
       .withColumn("p_final",
         col("w_lex") * col("p_lexicon_final") + (lit(1.0) - col("w_lex")) * col("p_model"))

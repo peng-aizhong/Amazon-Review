@@ -72,7 +72,13 @@
               <span class="tag" :class="focusClass(r.review_focus)">{{ focusText(r.review_focus) }}</span>
             </td>
             <td class="dim review-text">
-              <strong>{{ r.review_title }}</strong><br>{{ r.text_preview }}
+              <strong>{{ r.review_title }}</strong>
+              <div :class="{ clipped: !expanded[i] }" class="text-body">
+                {{ r.full_text || r.text_preview }}
+              </div>
+              <button class="link-btn" @click="toggleExpand(i)">
+                {{ expanded[i] ? '收起' : '展开全文' }}
+              </button>
             </td>
           </tr>
         </tbody>
@@ -90,6 +96,23 @@ const metrics = ref([])
 const summary = ref([])
 const mismatches = ref([])
 const chartRef = ref(null)
+const expanded = ref({})
+const toggleExpand = async (i) => {
+  expanded.value[i] = !expanded.value[i]
+  const r = mismatches.value[i]
+  if (expanded.value[i] && r && !r.full_text) {
+    try {
+      const rows = await api.reviewText(r.user_id, r.parent_asin, r.review_title)
+      if (Array.isArray(rows) && rows.length) {
+        r.full_text = rows[0].text
+      } else {
+        r.full_text = r.text_preview
+      }
+    } catch (e) {
+      r.full_text = r.text_preview
+    }
+  }
+}
 
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const pct = (v) => { const n = Number(v); return Number.isFinite(n) ? `${(n * 100).toFixed(2)}%` : v }
@@ -161,6 +184,22 @@ onMounted(async () => {
 .chart { height: 260px; margin-bottom: 8px; }
 .pname { display: inline-block; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .review-text { max-width: 520px; white-space: normal; line-height: 1.5; }
+.text-body { white-space: pre-wrap; word-break: break-word; }
+.text-body.clipped {
+  max-height: 120px;
+  overflow: hidden;
+  mask-image: linear-gradient(180deg, #000 60%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 60%, transparent 100%);
+}
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--brand, #4f5df0);
+  cursor: pointer;
+  padding: 4px 0 0;
+  font-size: 12px;
+  text-decoration: underline;
+}
 .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
 .tag.low { background: #dcfce7; color: #166534; }
 .tag.high { background: #fee2e2; color: #991b1b; }

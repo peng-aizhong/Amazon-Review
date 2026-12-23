@@ -62,6 +62,34 @@ object SentimentClassificationJob {
     "very", "really", "extremely", "incredibly", "totally", "absolutely", "completely",
     "utterly", "quite", "especially", "particularly"
   )
+  // 服务/物流/客服话题词：这些吐槽不该计入「产品情感」
+  private val ServiceTopics: Set[String] = Set(
+    "amazon", "shipping", "delivery", "deliver", "delivered", "refund", "refunded",
+    "customer service", "chat", "ups", "package", "ordered", "order", "tracking",
+    "warehouse", "carrier", "courier", "invoice", "charge", "charged", "billing",
+    "account", "transfer", "transferred", "escalate", "agent", "representative",
+    "stock", "backorder", "prime", "seller", "marketplace"
+  )
+
+  /** 服务话题句过滤：只保留评论产品本身的句子，再算情感分 */
+  def productOnlyScore(text: String): Double = {
+    if (text == null) return 0.0
+    // 按 <br/> / 换行 / 句末标点切句
+    val sentences = text
+      .replaceAll("(?i)<br\\s*/?>", "\n")
+      .split("(?<=[.!?])\\s+|\n")
+      .map(_.trim)
+      .filter(_.length > 12)
+    val productSentences = sentences.filterNot { s =>
+      val low = s.toLowerCase
+      // 服务话题占主导（命中 ≥2 个服务词，或单个强服务词）时排除整句
+      val hits = ServiceTopics.count(low.contains)
+      hits >= 2 || low.contains("refund") || low.contains("shipping") ||
+        low.contains("delivery") || low.contains("customer service")
+    }
+    val pool = if (productSentences.nonEmpty) productSentences else sentences
+    pool.map(lexiconScore).sum
+  }
 
   /** 词典打分：带否定翻转和程度副词加权。返回大致在 [-n, n] 的极性分 */
   def lexiconScore(text: String): Double = {
@@ -142,9 +170,10 @@ object SentimentClassificationJob {
     val consCount = countSection("cons")
 
     val opening = lines.take(2).mkString(" ")
-    // 结论句：Overall/In general/But/However 之后，或最后一段
+    // 结论句：Overall/In general/In the end/However 之后，或最后一段
     val conclusion = {
-      val markers = Seq("overall", "in general", "in conclusion", "to sum", "bottom line")
+      val markers = Seq("overall", "in general", "in conclusion", "to sum", "bottom line",
+        "in the end", "in short", "final verdict", "all in all", "my verdict", "however")
       val markerIdx = markers.map(m => lower.indexOf(m)).filter(_ >= 0)
       if (markerIdx.nonEmpty) {
         val start = math.min(markerIdx.min, clean.length)
@@ -154,11 +183,12 @@ object SentimentClassificationJob {
     val bodyAll = clean
 
     val ts = lexiconScore(t)
-    val os = lexiconScore(opening)
-    val cs = lexiconScore(conclusion)
-    val bs = lexiconScore(bodyAll)
+    val os = productOnlyScore(opening)
+    // 结论句/正文用「产品话题过滤」后的分，避免物流/客服吐槽污染产品情感
+    val cs = productOnlyScore(conclusion)
+    val bs = productOnlyScore(bodyAll)
     // 标题/结论权重高：它们才是作者的判决
-    val total = 2.0 * ts + 1.6 * os + 1.4 * cs + 0.5 * bs + 0.4 * (prosCount - consCount)
+    val total = 2.0 * ts + 1.6 * os + 2.2 * cs + 0.5 * bs + 0.4 * (prosCount - consCount)
     ReviewShape(ts, os, cs, bs, prosCount, consCount, total)
   } catch {
     case _: Throwable => ReviewShape(0, 0, 0, 0, 0, 0, 0)
@@ -384,6 +414,14 @@ object SentimentClassificationJob {
       val pre = if (idx.nonEmpty) body.take(idx.min) else body.take(600)
       lexiconScore(pre)
     }
+    val serviceUdf = udf { (text: String) =>
+      val low = Option(text).getOrElse("").toLowerCase
+      val serviceWords = Seq("amazon", "shipping", "delivery", "refund", "customer service",
+        "ups", "package", "ordered", "tracking", "chat", "carrier", "billing", "charged",
+        "representative", "escalate", "transfer", "warehouse", "backorder")
+      val hits = serviceWords.count(low.contains)
+      hits >= 3
+    }
 
     def withShape(df: DataFrame): DataFrame =
       df.withColumn("_shape", shapeUdf(col("title"), col("text")))
@@ -537,6 +575,8 @@ object SentimentClassificationJob {
           .when(col("starts_negative"), lit("starts_negative"))
           .when(col("mentions_other_product"), lit("mentions_other_product"))
           .otherwise(lit("single_product")))
+      // 服务吐槽检测：物流/客服/退款词占比较高
+      .withColumn("is_service_complaint", serviceUdf(col("text")))
       .withColumn("p_model", probabilityPositive)
       // 词典分 → 概率：sigmoid(lexicon_total/2.5)
       .withColumn("p_lexicon",
@@ -551,9 +591,10 @@ object SentimentClassificationJob {
       .withColumn("p_lexicon_final",
         when(col("review_focus") === "switched_product", col("p_lexicon_focus"))
           .otherwise(col("p_lexicon")))
-      // 结构标记（换产品/开头负面）时提高词典权重
+      // 结构标记（换产品/开头负面/服务吐槽）时提高词典权重
       .withColumn("w_lex",
-        when(col("review_focus") === "switched_product", lit(0.80))
+        when(col("review_focus") === "switched_product", lit(0.85))
+          .when(col("is_service_complaint"), lit(0.85))
           .when(col("review_focus") === "starts_negative", lit(0.60))
           .otherwise(lit(0.35)))
       .withColumn("p_final",

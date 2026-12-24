@@ -62,6 +62,11 @@ export default {
   ragStatus: () => get('/rag/status'),
   ragBuild: () => post('/rag/build', {}),
   ragSearchProducts: (q, limit) => get('/rag/products/search', { q, limit }),
+  // 智能体 Agent
+  agentStatus: () => get('/agent/status'),
+  agentTools: () => get('/agent/tools'),
+  agentChat: (body) => post('/agent/chat', body),
+  agentClear: (body) => post('/agent/clear', body),
   alerts: () => get('/data/alerts'),
   // GraphSAGE 实验指标
   experiments: () => get('/experiments')

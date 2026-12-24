@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>用户异常行为</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>用户异常行为</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         href="/api/report/users.csv">导出用户 CSV</a>
+    </div>
     <div class="row">
       <div class="panel"><h3>用户异常等级分布</h3><div ref="distRef" class="chart"></div></div>
       <div class="panel"><h3>UserRisk 公式</h3>

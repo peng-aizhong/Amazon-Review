@@ -27,7 +27,8 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
       val topK = Math.min(20, Math.max(3, node.path("topK").asInt(8)))
       val sessionId = node.path("session_id").asText("")
       val contextAsin = node.path("context_asin").asText("")
-      val result = service.ask(question, topK, sessionId, contextAsin)
+      val retrievalMode = node.path("retrieval_mode").asText("rrf")
+      val result = service.ask(question, topK, sessionId, contextAsin, retrievalMode)
       ApiResponse.ok(mapper.writeValueAsString(result))
     } catch {
       case e: Throwable =>
@@ -51,10 +52,17 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
   @GetMapping(Array("/status"))
   def status(): String = {
     val embed = com.amazonreviews.rag.EmbeddingService.get()
+    // 评论向量化覆盖率（构建时写入 metrics.json；缺失时为 null）
+    val coverage = scala.util.Try {
+      new String(java.nio.file.Files.readAllBytes(
+        RagCorpusBuilder.IndexRoot.resolve("reviews").resolve("metrics.json")), "UTF-8")
+    }.getOrElse("null")
     ApiResponse.ok(ApiResponse.obj(
       ("index_counts", service.retriever.statusJson),
       ("embedding_model", ApiResponse.str(embed.modelName)),
       ("embedding_dim", embed.dimension.toString),
+      ("embedding_is_onnx", com.amazonreviews.rag.EmbeddingService.isOnnx.toString),
+      ("review_vector_coverage", coverage),
       ("llm_configured", (sys.env.getOrElse("LLM_API_KEY", "").nonEmpty).toString),
       ("index_dir", ApiResponse.str(RagCorpusBuilder.IndexRoot.toString))
     ))

@@ -8,6 +8,9 @@ import org.apache.lucene.index.{DirectoryReader, IndexWriter, IndexWriterConfig,
 import org.apache.lucene.store.FSDirectory
 import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.functions._
+
+import com.amazonreviews.spark.JobUtils
+import com.amazonreviews.util.ReviewId
 import scala.jdk.CollectionConverters._
 
 /**
@@ -19,7 +22,9 @@ import scala.jdk.CollectionConverters._
  *   reviews/   —— 评论知识文档（评论知识向量，50 万级）
  *   analysis/  —— 分析结果文档（风险/异常/趋势报告）
  *
- * 评论文档单元=一条评论；review_id 在构建时生成（用户+商品+时间+标题 摘要）。
+ * 评论文档单元=一条评论；review_id 与 Spark 实验共用同一持久化列
+ * （reviews_clean.review_id = sha256(user_id||parent_asin||timestamp||title||text)，
+ *   见 util.ReviewId），因此 RAG 证据可回查异常检测/近重复/风险分析结果。
  * 每批落盘并 commit，服务端可在构建中途增量打开已有段检索。
  */
 object RagCorpusBuilder {
@@ -123,9 +128,12 @@ object RagCorpusBuilder {
   }
 
   private def buildReviews(spark: SparkSession, embed: EmbeddingService): String = {
-    val df = spark.sql(
-      """SELECT rating, title, text, parent_asin, user_id, review_date, helpful_vote, verified_purchase
-        |FROM reviews WHERE text IS NOT NULL AND length(text) > 0""".stripMargin)
+    // review_id 统一入口：优先读取持久化列（采集/回填），缺失时按同一公式派生
+    val df = JobUtils.ensureReviewId(spark.table("reviews"))
+      .filter(col("text").isNotNull && length(col("text")) > 0)
+      .select(col("review_id"), col("rating"), col("title"), col("text"),
+        col("parent_asin"), col("user_id"), col("timestamp"), col("review_date"),
+        col("helpful_vote"), col("verified_purchase"))
     val total = df.count()
 
     // 断点续建：读已有 id 集合，跳过已入索引的评论（内存 ~30MB/50 万条）
@@ -185,6 +193,10 @@ object RagCorpusBuilder {
       flush()
       writer.commit()
     } finally writer.close()
+    // 向量化覆盖率统计：BM25 覆盖全部评论，语义向量仅覆盖高价值证据（README/报告如实披露）
+    val metrics = s"""{"total":$total,"indexed":$done,"vectorized":$vecCount}"""
+    try Files.write(IndexRoot.resolve("reviews").resolve("metrics.json"), metrics.getBytes("UTF-8"))
+    catch { case _: Throwable => }
     s"reviews=$done/$total(vec=$vecCount)"
   }
 
@@ -197,6 +209,7 @@ object RagCorpusBuilder {
     doc.add(new TextField("text", reviewText(r), Field.Store.YES))
     doc.add(new StoredField("title", str(r, "title")))
     doc.add(new StoredField("body", str(r, "text")))
+    doc.add(new StoredField("user_id", str(r, "user_id")))
     doc.add(new StoredField("rating", str(r, "rating")))
     doc.add(new StoredField("review_date", str(r, "review_date")))
     doc.add(new StoredField("helpful_vote", str(r, "helpful_vote")))
@@ -220,8 +233,11 @@ object RagCorpusBuilder {
   }
 
   private def reviewId(r: Row): String = {
-    val raw = s"${str(r, "user_id")}|${str(r, "parent_asin")}|${str(r, "review_date")}|${str(r, "title")}"
-    Integer.toHexString(raw.hashCode) + "-" + math.abs(str(r, "text").hashCode).toString.take(6)
+    // 优先使用持久化 review_id（与 Spark 实验/分析结果同一 ID 空间）
+    val persisted = str(r, "review_id")
+    if (persisted.nonEmpty) persisted
+    else ReviewId.base(str(r, "user_id"), str(r, "parent_asin"), str(r, "timestamp"),
+      str(r, "title"), str(r, "text"))
   }
 
   // ---------- 分析结果知识库 ----------

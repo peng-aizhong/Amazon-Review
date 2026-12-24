@@ -6,11 +6,16 @@ import java.util.{ArrayList => JArrayList, List => JList}
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.apache.flink.api.common.eventtime.{SerializableTimestampAssigner, WatermarkStrategy}
 import org.apache.flink.api.common.serialization.SimpleStringSchema
+import org.apache.flink.api.common.state.{ValueState, ValueStateDescriptor}
 import org.apache.flink.api.common.typeinfo.TypeInformation
+import org.apache.flink.configuration.Configuration
 import org.apache.flink.connector.kafka.source.KafkaSource
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer
+import org.apache.flink.streaming.api.CheckpointingMode
 import org.apache.flink.streaming.api.datastream.{DataStream, KeyedStream, WindowedStream}
-import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment
+import org.apache.flink.streaming.api.environment.{CheckpointConfig, StreamExecutionEnvironment}
+import org.apache.flink.streaming.api.functions.KeyedProcessFunction
+import org.apache.flink.streaming.api.functions.sink.RichSinkFunction
 import org.apache.flink.streaming.api.functions.windowing.ProcessWindowFunction
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows
 import org.apache.flink.streaming.api.windowing.time.Time
@@ -40,11 +45,61 @@ object FlinkAlertJob {
     parent_asin: String, window_start: Long, window_end: Long,
     review_count: Long, avg_rating: Double, low_rating_ratio: Double,
     anomaly_count: Long, alert_type: String, alert_level: String,
-    alert_description: String)
+    alert_description: String,
+    alert_id: String = "", detected_at: Long = 0L, window_lag_ms: Long = 0L)
+
+  /**
+   * 运行期指标（parallelism=1 时统计准确）：
+   *   events — 已处理评论事件数；windows — 已触发窗口数；
+   *   alerts_raw / alerts_emitted / alerts_dedup — 告警产出 / 去重后写出 / 被去重拦截；
+   *   lag — 窗口触发时刻 - 窗口结束时刻（相对事件时间的延迟，加速回放时可为负）。
+   */
+  object AlertStats {
+    val events = new java.util.concurrent.atomic.AtomicLong(0)
+    val windows = new java.util.concurrent.atomic.AtomicLong(0)
+    val alertsRaw = new java.util.concurrent.atomic.AtomicLong(0)
+    val alertsEmitted = new java.util.concurrent.atomic.AtomicLong(0)
+    val alertsDedup = new java.util.concurrent.atomic.AtomicLong(0)
+    val lagSum = new java.util.concurrent.atomic.AtomicLong(0)
+    val lagCnt = new java.util.concurrent.atomic.AtomicLong(0)
+    val startedAt = System.currentTimeMillis()
+
+    def toJson(elapsedOverrideMs: Long = -1L): String = {
+      val elapsed = if (elapsedOverrideMs >= 0) elapsedOverrideMs
+                    else math.max(1L, System.currentTimeMillis() - startedAt)
+      val secs = elapsed / 1000.0
+      val lagAvg = if (lagCnt.get() == 0) 0.0 else lagSum.get().toDouble / lagCnt.get()
+      val m = new ObjectMapper()
+      val n = m.createObjectNode()
+      n.put("events_processed", events.get())
+      n.put("windows_triggered", windows.get())
+      n.put("alerts_raw", alertsRaw.get())
+      n.put("alerts_emitted", alertsEmitted.get())
+      n.put("alerts_deduplicated", alertsDedup.get())
+      n.put("elapsed_ms", elapsed)
+      n.put("throughput_events_per_sec", events.get() / secs)
+      n.put("avg_window_lag_ms", lagAvg)
+      m.writeValueAsString(n)
+    }
+  }
 
   def main(args: Array[String]): Unit = {
     val env = StreamExecutionEnvironment.getExecutionEnvironment
     env.setParallelism(1)
+
+    // ---- 状态恢复：Checkpoint 每 10s 一次，EXACTLY_ONCE；取消作业时保留状态 ----
+    env.enableCheckpointing(10_000L, CheckpointingMode.EXACTLY_ONCE)
+    val cp = env.getCheckpointConfig
+    cp.setMinPauseBetweenCheckpoints(5_000L)
+    cp.setCheckpointTimeout(60_000L)
+    cp.setMaxConcurrentCheckpoints(1)
+    cp.setExternalizedCheckpointCleanup(
+      CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION)
+    val defaultCpDir =
+      if (System.getProperty("os.name", "").toLowerCase.contains("win"))
+        "file:///D:/AmazonReviews/data/flink-checkpoints"
+      else "file:///tmp/flink-checkpoints"
+    cp.setCheckpointStorage(sys.env.getOrElse("FLINK_CHECKPOINT_DIR", defaultCpDir))
 
     val source: KafkaSource[String] = KafkaSource.builder[String]()
       .setBootstrapServers(Bootstrap)
@@ -108,38 +163,104 @@ object FlinkAlertJob {
     val alerts: DataStream[WindowAlert] =
       windowed.process(new AlertProcessFunction())
 
-    // 落盘供前端读取（JSONL）
+    // 告警唯一 ID 去重：同一 (商品,窗口,类型) 只写出一次；状态随 Checkpoint 持久化，
+    // 重复回放/重启后不会产生重复告警。
+    val deduped: DataStream[WindowAlert] = alerts
+      .keyBy((a: WindowAlert) => a.alert_id)
+      .process(new DedupAlertFunction())
+
+    // 落盘供前端读取（JSONL）：复用单个 writer，避免每条告警重新打开文件
+    val outDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
     val outPath = sys.props.get("flink.alerts.path")
       .orElse(sys.env.get("FLINK_ALERTS_PATH"))
-      .getOrElse {
-        val outDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
-        java.nio.file.Paths.get(outDir, "flink_alerts.jsonl").toString
-      }
-    alerts.addSink(new org.apache.flink.streaming.api.functions.sink.SinkFunction[WindowAlert] {
-      private val mapper = new ObjectMapper()
-      override def invoke(a: WindowAlert, context: org.apache.flink.streaming.api.functions.sink.SinkFunction.Context): Unit = {
-        val f = new java.io.File(outPath)
-        Option(f.getParentFile).foreach(_.mkdirs())
-        val pw = new java.io.FileWriter(f, true)
-        try {
-          val n = mapper.createObjectNode()
-          n.put("parent_asin", a.parent_asin)
-          n.put("window_start", a.window_start)
-          n.put("window_end", a.window_end)
-          n.put("review_count", a.review_count)
-          n.put("avg_rating", a.avg_rating)
-          n.put("low_rating_ratio", a.low_rating_ratio)
-          n.put("anomaly_count", a.anomaly_count)
-          n.put("alert_type", a.alert_type)
-          n.put("alert_level", a.alert_level)
-          n.put("alert_description", a.alert_description)
-          pw.write(mapper.writeValueAsString(n) + "\n")
-        } finally pw.close()
-      }
-    })
+      .getOrElse(java.nio.file.Paths.get(outDir, "flink_alerts.jsonl").toString)
+    val statsPath = sys.props.get("flink.alert.stats.path")
+      .orElse(sys.env.get("FLINK_ALERT_STATS_PATH"))
+      .getOrElse(java.nio.file.Paths.get(outDir, "flink_alert_stats.json").toString)
+    deduped.addSink(new AlertJsonlSink(outPath, statsPath))
 
-    alerts.print("ALERT")
+    deduped.print("ALERT")
     env.execute("amazon-reviews-flink-alerts")
+  }
+}
+
+/** 告警去重：按 alert_id 状态判重（状态随 Checkpoint 持久化）。 */
+class DedupAlertFunction
+  extends KeyedProcessFunction[String, FlinkAlertJob.WindowAlert, FlinkAlertJob.WindowAlert] {
+
+  private var seen: ValueState[java.lang.Boolean] = _
+
+  override def open(parameters: Configuration): Unit = {
+    seen = getRuntimeContext.getState(
+      new ValueStateDescriptor[java.lang.Boolean]("alert-seen", classOf[java.lang.Boolean]))
+  }
+
+  override def processElement(
+      a: FlinkAlertJob.WindowAlert,
+      ctx: KeyedProcessFunction[String, FlinkAlertJob.WindowAlert, FlinkAlertJob.WindowAlert]#Context,
+      out: Collector[FlinkAlertJob.WindowAlert]): Unit = {
+    if (seen.value() == null) {
+      seen.update(java.lang.Boolean.TRUE)
+      FlinkAlertJob.AlertStats.alertsEmitted.incrementAndGet()
+      out.collect(a)
+    } else {
+      FlinkAlertJob.AlertStats.alertsDedup.incrementAndGet()
+    }
+  }
+}
+
+/** JSONL 追加写（Sink 生命周期内复用 BufferedWriter），并定期刷新运行指标。 */
+class AlertJsonlSink(outPath: String, statsPath: String)
+  extends RichSinkFunction[FlinkAlertJob.WindowAlert] {
+
+  private var writer: java.io.BufferedWriter = _
+  private var mapper: ObjectMapper = _
+  private var sinceStats = 0
+
+  override def open(parameters: Configuration): Unit = {
+    val f = new java.io.File(outPath)
+    Option(f.getParentFile).foreach(_.mkdirs())
+    writer = new java.io.BufferedWriter(
+      new java.io.OutputStreamWriter(new java.io.FileOutputStream(f, true), "UTF-8"))
+    mapper = new ObjectMapper()
+  }
+
+  override def invoke(
+      a: FlinkAlertJob.WindowAlert,
+      context: org.apache.flink.streaming.api.functions.sink.SinkFunction.Context): Unit = {
+    val n = mapper.createObjectNode()
+    n.put("alert_id", a.alert_id)
+    n.put("parent_asin", a.parent_asin)
+    n.put("window_start", a.window_start)
+    n.put("window_end", a.window_end)
+    n.put("review_count", a.review_count)
+    n.put("avg_rating", a.avg_rating)
+    n.put("low_rating_ratio", a.low_rating_ratio)
+    n.put("anomaly_count", a.anomaly_count)
+    n.put("alert_type", a.alert_type)
+    n.put("alert_level", a.alert_level)
+    n.put("alert_description", a.alert_description)
+    n.put("detected_at", a.detected_at)
+    n.put("window_lag_ms", a.window_lag_ms)
+    writer.write(mapper.writeValueAsString(n))
+    writer.newLine()
+    writer.flush()
+    sinceStats += 1
+    if (sinceStats >= 10) { sinceStats = 0; flushStats() }
+  }
+
+  private def flushStats(): Unit = try {
+    val f = new java.io.File(statsPath)
+    Option(f.getParentFile).foreach(_.mkdirs())
+    java.nio.file.Files.write(f.toPath,
+      FlinkAlertJob.AlertStats.toJson().getBytes("UTF-8"),
+      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)
+  } catch { case _: Throwable => }
+
+  override def close(): Unit = {
+    try {
+      if (writer != null) { writer.flush(); writer.close() }
+    } finally flushStats()
   }
 }
 
@@ -186,10 +307,19 @@ class AlertProcessFunction
 
     val wStart = ctx.window.getStart
     val wEnd = ctx.window.getEnd
+    FlinkAlertJob.AlertStats.windows.incrementAndGet()
+    FlinkAlertJob.AlertStats.events.addAndGet(reviewCount.toLong)
 
-    def alert(t: String, level: String, desc: String): Unit =
+    def alert(t: String, level: String, desc: String): Unit = {
+      val now = ctx.currentProcessingTime()
+      val alertId = s"$key:$wStart:$t"
+      FlinkAlertJob.AlertStats.alertsRaw.incrementAndGet()
+      FlinkAlertJob.AlertStats.lagSum.addAndGet(now - wEnd)
+      FlinkAlertJob.AlertStats.lagCnt.incrementAndGet()
       out.collect(FlinkAlertJob.WindowAlert(
-        key, wStart, wEnd, reviewCount.toLong, avg, lowRatio, anom.toLong, t, level, desc))
+        key, wStart, wEnd, reviewCount.toLong, avg, lowRatio, anom.toLong, t, level, desc,
+        alertId, now, now - wEnd))
+    }
 
     if (reviewCount >= 15) alert("burst", if (reviewCount >= 40) "high" else "medium",
       s"window reviews=$reviewCount users=${userCnt.size}")

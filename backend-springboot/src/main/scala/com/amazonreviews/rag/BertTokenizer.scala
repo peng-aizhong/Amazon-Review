@@ -59,5 +59,25 @@ class BertTokenizer(vocabPath: Path, maxLen: Int = 256) {
     (ids.toArray, mask)
   }
 
+  /** 句对编码（cross-encoder 重排）：[CLS] query [SEP] doc [SEP]
+   *  token_type_ids：query 段 0，doc 段（含末尾 [SEP]）1 */
+  def encodePair(query: String, doc: String): (Array[Long], Array[Long], Array[Long]) = {
+    val qp = basicTokens(query).flatMap(wordPiece)
+    val dp = basicTokens(doc).flatMap(wordPiece)
+    val budget = maxLen - 3
+    val qTake = qp.take(math.min(qp.length, math.max(2, budget / 2)))
+    val dTake = dp.take(math.max(0, budget - qTake.length))
+    val ids = scala.collection.mutable.ArrayBuffer[Long](clsId.toLong)
+    ids ++= qTake.map(vocab.getOrElse(_, unkId).toLong)
+    ids += sepId.toLong
+    val type0Len = ids.length
+    ids ++= dTake.map(vocab.getOrElse(_, unkId).toLong)
+    ids += sepId.toLong
+    val types = Array.fill(ids.length)(0L)
+    var i = type0Len
+    while (i < ids.length) { types(i) = 1L; i += 1 }
+    (ids.toArray, Array.fill(ids.length)(1L), types)
+  }
+
   def vocabSize: Int = vocab.size
 }

@@ -38,7 +38,8 @@ object LocalCatalog {
     "kmeans_cluster_profile",
     "kmeans_model_metrics",
     "product_clusters",
-    "kmeans_cluster_centers"
+    "kmeans_cluster_centers",
+    "flink_alerts"
   )
 
   private def registerParquet(spark: SparkSession, name: String, path: Path): Unit = {

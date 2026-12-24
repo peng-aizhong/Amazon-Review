@@ -55,15 +55,15 @@ object DuplicateReviewJob {
     val bid = JobUtils.batchId("exp3")
     import spark.implicits._
 
-    val reviews = spark.table("reviews")
-      .select(col("user_id"), col("parent_asin"), col("timestamp"),
+    // 统一 review_id：用持久化列按 review_id 关联（与 RAG / 异常检测同一 ID 空间）
+    val reviews = JobUtils.ensureReviewId(spark.table("reviews"))
+      .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"),
         col("review_date"), col("text"), col("title"))
-    val textFeat = spark.table("review_text_features")
-      .select(col("user_id"), col("parent_asin"), col("timestamp"),
-        col("text_sha1"), col("text_length"))
+    val textFeat = JobUtils.ensureReviewId(spark.table("review_text_features"))
+      .select(col("review_id"), col("text_sha1"), col("text_length"))
+      .dropDuplicates(Seq("review_id"))
 
-    val base = JobUtils.ensureReviewId(
-        reviews.join(textFeat, Seq("user_id", "parent_asin", "timestamp")))
+    val base = reviews.join(textFeat, Seq("review_id"))
 
     // ---------- 算法一：SHA1 完全重复（lead 配对，避免 first/last 自配对） ----------
     val exactDup = base.groupBy(col("text_sha1"))

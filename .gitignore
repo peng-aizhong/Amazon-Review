@@ -43,3 +43,7 @@ docs/
 
 # RAG embedding 模型（133MB+，勿提交）
 models/
+
+# RAG 评测集与结果（小文件，可复现）
+!experiments/rag_eval/*.jsonl
+!experiments/rag_eval/*.json

@@ -1,0 +1,79 @@
+{
+  "rows": {
+    "reviews": 500000,
+    "features": 500000,
+    "edges": 500000,
+    "products": 21164,
+    "images": 106054
+  },
+  "unique_review_ids": 500000,
+  "unique_user_product_edges": 494031,
+  "primary_image_products": 21145,
+  "checks": [
+    {
+      "name": "reviews 行数 = 500,000",
+      "ok": true,
+      "detail": "rows=500000"
+    },
+    {
+      "name": "review_id 非空",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "review_id 全局唯一",
+      "ok": true,
+      "detail": "unique=500000 / 500000"
+    },
+    {
+      "name": "review_id = sha256(规则)（抽样200条）",
+      "ok": true,
+      "detail": "mismatch=0"
+    },
+    {
+      "name": "text 缺失率 < 1%",
+      "ok": true,
+      "detail": "null=28"
+    },
+    {
+      "name": "rating 缺失率 < 1%",
+      "ok": true,
+      "detail": "null=0"
+    },
+    {
+      "name": "review_text_features 与 reviews 逐行对齐",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "features.review_id 与 reviews 同序一致",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "user_product_edges 行数 = 500,000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "去重 (user,parent_asin) 边数 = 494,031",
+      "ok": true,
+      "detail": "unique=494031"
+    },
+    {
+      "name": "products 行数 = 21,164",
+      "ok": true,
+      "detail": "rows=21164"
+    },
+    {
+      "name": "商品主图覆盖 >= 21,000 个商品",
+      "ok": true,
+      "detail": "primary_asins=21145"
+    },
+    {
+      "name": "图片 image_url 无空值",
+      "ok": true,
+      "detail": "empty=0"
+    }
+  ]
+}

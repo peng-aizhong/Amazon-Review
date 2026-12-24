@@ -272,4 +272,88 @@ class ReportController(hive: HiveService) {
          |FROM duplicate_review_pairs ORDER BY CAST(similarity AS DOUBLE) DESC LIMIT 1000""".stripMargin)
     csvResponse(buildCsv(headers, rows), "duplicate_review_pairs.csv")
   }
+
+  /** 导出用户异常评估 CSV（最多 1000 条，按 UserRisk 降序） */
+  @GetMapping(Array("/users.csv"))
+  def userCsv(@RequestParam(name = "level", required = false) level: String): ResponseEntity[String] = {
+    val lv = Option(level).getOrElse("").trim.toLowerCase
+    val safeLv = if (Set("high", "medium", "low", "normal").contains(lv)) lv else ""
+    val cond = if (safeLv.nonEmpty) s" WHERE anomaly_level='$safeLv'" else ""
+    val headers = Seq("user_id", "review_count", "avg_rating", "rating_variance", "product_count",
+      "review_frequency", "short_interval_count", "user_risk_score", "anomaly_level", "anomaly_reason")
+    val rows = q(
+      s"""SELECT ${headers.mkString(", ")}
+         |FROM user_anomaly_results$cond
+         |ORDER BY CAST(user_risk_score AS DOUBLE) DESC LIMIT 1000""".stripMargin)
+    val suffix = if (safeLv.nonEmpty) "_" + safeLv else ""
+    csvResponse(buildCsv(headers, rows), s"user_anomaly$suffix.csv")
+  }
+
+  /** 导出商品聚类分群结果 CSV（最多 3000 条，可按 cluster 过滤） */
+  @GetMapping(Array("/clusters.csv"))
+  def clusterCsv(@RequestParam(name = "cluster", required = false) cluster: String): ResponseEntity[String] = {
+    val cid = Option(cluster).getOrElse("").trim
+    val safeCid = if (cid.matches("[0-9]{1,6}")) cid else ""
+    val cond = if (safeCid.nonEmpty) s" WHERE cluster_id='$safeCid'" else ""
+    val headers = Seq("parent_asin", "product_title", "main_category", "cluster_id", "cluster_label",
+      "review_count", "avg_rating", "low_rating_ratio", "rating_variance",
+      "verified_purchase_ratio", "helpful_positive_rate")
+    val rows = q(
+      s"""SELECT ${headers.mkString(", ")}
+         |FROM product_clusters$cond
+         |ORDER BY CAST(review_count AS INT) DESC LIMIT 3000""".stripMargin)
+    val suffix = if (safeCid.nonEmpty) "_cluster_" + safeCid else ""
+    csvResponse(buildCsv(headers, rows), s"product_clusters$suffix.csv")
+  }
+
+  /** 导出未来月度趋势预测 CSV */
+  @GetMapping(Array("/trend.csv"))
+  def trendCsv(): ResponseEntity[String] = {
+    val headers = Seq("parent_asin", "target_month", "actual_review_count", "predicted_persistence",
+      "predicted_moving_average", "predicted_linear", "predicted_random_forest", "prediction_type")
+    val rows = q(
+      s"""SELECT ${headers.mkString(", ")}
+         |FROM product_trend_predictions
+         |WHERE prediction_type='future_forecast'
+         |ORDER BY parent_asin, target_month LIMIT 2000""".stripMargin)
+    csvResponse(buildCsv(headers, rows), "product_trend_forecast.csv")
+  }
+
+  /** 导出实时预警 CSV */
+  @GetMapping(Array("/alerts.csv"))
+  def alertCsv(): ResponseEntity[String] = {
+    val alertPath = sys.props.get("flink.alerts.path")
+      .orElse(sys.env.get("FLINK_ALERTS_PATH"))
+      .getOrElse {
+        val outputDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
+        s"$outputDir/flink_alerts.jsonl"
+      }
+    val lines =
+      try {
+        val src = scala.io.Source.fromFile(alertPath, "UTF-8")
+        try src.getLines().toList finally src.close()
+      } catch { case _: Throwable => Nil }
+    val mapper = new com.fasterxml.jackson.databind.ObjectMapper()
+    val headers = Seq("parent_asin", "product_title", "alert_type", "alert_level", "review_count",
+      "avg_rating", "low_rating_ratio", "window_start", "window_end", "alert_description")
+    val rows = lines.takeRight(1000).map { line =>
+      try {
+        val n = mapper.readTree(line)
+        val asin = n.path("parent_asin").asText("")
+        Map(
+          "parent_asin" -> asin,
+          "product_title" -> hive.titleOf(asin),
+          "alert_type" -> n.path("alert_type").asText(""),
+          "alert_level" -> n.path("alert_level").asText(""),
+          "review_count" -> n.path("review_count").asText(""),
+          "avg_rating" -> n.path("avg_rating").asText(""),
+          "low_rating_ratio" -> n.path("low_rating_ratio").asText(""),
+          "window_start" -> n.path("window_start").asText(""),
+          "window_end" -> n.path("window_end").asText(""),
+          "alert_description" -> n.path("alert_description").asText("")
+        )
+      } catch { case _: Throwable => Map.empty[String, String] }
+    }.filter(_.nonEmpty)
+    csvResponse(buildCsv(headers, rows), "realtime_alerts.csv")
+  }
 }

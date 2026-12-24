@@ -1,0 +1,205 @@
+package com.amazonreviews.controller
+
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+import com.amazonreviews.service.HiveService
+import org.springframework.http.{HttpHeaders, MediaType, ResponseEntity}
+import org.springframework.web.bind.annotation._
+
+import scala.collection.mutable.ArrayBuffer
+
+/**
+ * 分析报告导出 API：
+ *   GET /api/report/markdown —— 生成当前全部分析结果的 Markdown 报告并作为附件下载
+ */
+@RestController
+@RequestMapping(Array("/api/report"))
+class ReportController(hive: HiveService) {
+
+  private def q(sql: String): List[Map[String, String]] =
+    try hive.query(sql) catch { case _: Throwable => Nil }
+
+  private def esc(s: String): String =
+    Option(s).getOrElse("").replace("|", "/").replace("\r", " ").replace("\n", " ").trim
+
+  private def table(headers: Seq[String], rows: Seq[Seq[String]]): String = {
+    val sb = new StringBuilder
+    sb.append("| ").append(headers.map(esc).mkString(" | ")).append(" |\n")
+    sb.append("| ").append(headers.map(_ => "---").mkString(" | ")).append(" |\n")
+    rows.foreach { r =>
+      sb.append("| ").append(r.map(esc).mkString(" | ")).append(" |\n")
+    }
+    sb.append("\n")
+    sb.toString
+  }
+
+  private def buildReport(): String = {
+    val sb = new StringBuilder
+    val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    sb.append("# Amazon Reviews 电商评论可信度分析报告\n\n")
+    sb.append(s"- 生成时间：$now\n")
+    sb.append("- 数据来源：Amazon Reviews 2023 Electronics 数据集（50 万条评论、约 12.9 万商品）\n")
+    sb.append("- 口径说明：异常分数与风险等级为无监督相对分层，不代表已证实虚假评论或故障概率。\n\n")
+
+    // 一、总览
+    def cnt(sql: String): String =
+      try q(sql).headOption.flatMap(_.values.find(v => v != null)).getOrElse("-")
+      catch { case _: Throwable => "-" }
+    sb.append("## 一、数据总览\n\n")
+    sb.append(s"- 评论总数：${cnt("SELECT COUNT(*) FROM reviews")}\n")
+    sb.append(s"- 商品总数：${cnt("SELECT COUNT(*) FROM products")}\n")
+    sb.append(s"- 用户总数：${cnt("SELECT COUNT(*) FROM user_statistics")}\n")
+    sb.append(s"- 商品分类数：${cnt("SELECT COUNT(DISTINCT main_category) FROM products")}\n")
+    sb.append(s"- 异常评论（中高等级）：${cnt("SELECT COUNT(*) FROM review_anomaly_results WHERE anomaly_level IN ('high','medium')")}\n")
+    sb.append(s"- 近重复评论对：${cnt("SELECT COUNT(*) FROM duplicate_review_pairs")}\n")
+    sb.append(s"- 高风险商品数：${cnt("SELECT COUNT(*) FROM product_risk_results WHERE risk_level='high'")}\n\n")
+
+    val riskDist = q("SELECT risk_level, COUNT(*) cnt FROM product_risk_results GROUP BY risk_level ORDER BY risk_level")
+    if (riskDist.nonEmpty) {
+      val zh = Map("high" -> "高风险", "medium" -> "中风险", "low" -> "低风险")
+      sb.append("### 商品风险等级分布\n\n")
+      sb.append(table(Seq("风险等级", "商品数"),
+        riskDist.map(r => Seq(zh.getOrElse(r.getOrElse("risk_level", ""), r.getOrElse("risk_level", "")), r.getOrElse("cnt", "")))))
+    }
+
+    // 二、评分分布
+    val ratingDist = q("SELECT rating_bucket, review_count, ratio FROM review_rating_statistics WHERE scope='all' AND rating_bucket <> 'all' ORDER BY rating_bucket")
+    if (ratingDist.nonEmpty) {
+      sb.append("## 二、评分分布\n\n")
+      val zh = Map("low" -> "低分（1-2 星）", "mid" -> "中分（3 星）", "high" -> "高分（4-5 星）")
+      sb.append(table(Seq("评分区间", "评论数", "占比"),
+        ratingDist.map(r => Seq(zh.getOrElse(r.getOrElse("rating_bucket", ""), r.getOrElse("rating_bucket", "")),
+          r.getOrElse("review_count", ""), r.getOrElse("ratio", "")))))
+    }
+
+    // 三、异常评论
+    val anomDist = q("SELECT anomaly_level, COUNT(*) cnt FROM review_anomaly_results GROUP BY anomaly_level ORDER BY anomaly_level")
+    val anomReasons = q(
+      """SELECT reason, COUNT(*) cnt FROM (
+        |  SELECT explode(split(anomaly_reason, '[|]')) reason FROM review_anomaly_results
+        |) t WHERE reason <> '' GROUP BY reason ORDER BY cnt DESC LIMIT 8""".stripMargin)
+    sb.append("## 三、评论异常检测\n\n")
+    if (anomDist.nonEmpty) {
+      sb.append(table(Seq("异常等级", "评论数"), anomDist.map(r => Seq(r.getOrElse("anomaly_level", ""), r.getOrElse("cnt", "")))))
+    }
+    if (anomReasons.nonEmpty) {
+      sb.append(table(Seq("命中规则", "评论数"), anomReasons.map(r => Seq(r.getOrElse("reason", ""), r.getOrElse("cnt", "")))))
+    }
+
+    // 四、高风险商品 Top 10
+    val riskTop = q(
+      """SELECT parent_asin, product_title, risk_level, product_risk_score, low_rating_ratio,
+        |  anomaly_ratio, duplicate_ratio, review_count, risk_reason
+        |FROM product_risk_results ORDER BY CAST(product_risk_score AS DOUBLE) DESC LIMIT 10""".stripMargin)
+    if (riskTop.nonEmpty) {
+      sb.append("## 四、高风险商品 Top 10\n\n")
+      sb.append(table(Seq("ASIN", "商品名称", "风险等级", "风险分", "低评分率", "异常比例", "重复比例", "评论数", "风险原因"),
+        riskTop.map(r => Seq(r.getOrElse("parent_asin", ""), r.getOrElse("product_title", ""), r.getOrElse("risk_level", ""),
+          r.getOrElse("product_risk_score", ""), r.getOrElse("low_rating_ratio", ""), r.getOrElse("anomaly_ratio", ""),
+          r.getOrElse("duplicate_ratio", ""), r.getOrElse("review_count", ""), r.getOrElse("risk_reason", "")))))
+    }
+
+    // 五、近重复评论
+    val dupMethod = q("SELECT similarity_method, COUNT(*) cnt, AVG(similarity) avg_sim FROM duplicate_review_pairs GROUP BY similarity_method ORDER BY cnt DESC")
+    if (dupMethod.nonEmpty) {
+      sb.append("## 五、近重复评论\n\n")
+      sb.append(table(Seq("检测方法", "评论对数量", "平均相似度"),
+        dupMethod.map(r => Seq(r.getOrElse("similarity_method", ""), r.getOrElse("cnt", ""), r.getOrElse("avg_sim", "")))))
+    }
+
+    // 六、用户异常
+    val userDist = q("SELECT anomaly_level, COUNT(*) cnt FROM user_anomaly_results GROUP BY anomaly_level ORDER BY anomaly_level")
+    val userTop = q(
+      """SELECT user_id, review_count, avg_rating, product_count, user_risk_score, anomaly_reason
+        |FROM user_anomaly_results ORDER BY CAST(user_risk_score AS DOUBLE) DESC LIMIT 5""".stripMargin)
+    sb.append("## 六、用户异常行为\n\n")
+    if (userDist.nonEmpty) {
+      sb.append(table(Seq("用户异常等级", "用户数"), userDist.map(r => Seq(r.getOrElse("anomaly_level", ""), r.getOrElse("cnt", "")))))
+    }
+    if (userTop.nonEmpty) {
+      sb.append("风险分最高的 5 个用户：\n\n")
+      sb.append(table(Seq("用户 ID", "评论数", "平均评分", "商品数", "用户风险分", "异常原因"),
+        userTop.map(r => Seq(r.getOrElse("user_id", ""), r.getOrElse("review_count", ""), r.getOrElse("avg_rating", ""),
+          r.getOrElse("product_count", ""), r.getOrElse("user_risk_score", ""), r.getOrElse("anomaly_reason", "")))))
+    }
+
+    // 七、商品聚类
+    val km = q("SELECT selected_k, silhouette, product_count, iterations FROM kmeans_model_metrics LIMIT 1").headOption
+    val kmProfile = q("SELECT cluster_id, cluster_label, product_count, avg_review_count, avg_rating, avg_low_rating_ratio FROM kmeans_cluster_profile ORDER BY CAST(cluster_id AS INT)")
+    if (km.nonEmpty) {
+      val m = km.get
+      sb.append("## 七、商品 KMeans 分群\n\n")
+      sb.append(s"- 选定簇数 K：${m.getOrElse("selected_k", "")}\n")
+      sb.append(s"- 轮廓系数：${m.getOrElse("silhouette", "")}\n")
+      sb.append(s"- 参与商品数：${m.getOrElse("product_count", "")}\n\n")
+      if (kmProfile.nonEmpty) {
+        sb.append(table(Seq("簇编号", "画像标签", "商品数", "平均评论数", "平均评分", "平均低评分率"),
+          kmProfile.map(r => Seq(r.getOrElse("cluster_id", ""), r.getOrElse("cluster_label", ""), r.getOrElse("product_count", ""),
+            r.getOrElse("avg_review_count", ""), r.getOrElse("avg_rating", ""), r.getOrElse("avg_low_rating_ratio", "")))))
+      }
+    }
+
+    // 八、情感分类
+    val sent = q("SELECT model, accuracy, macro_f1, roc_auc FROM sentiment_model_metrics WHERE split='test' ORDER BY CAST(macro_f1 AS DOUBLE) DESC")
+    if (sent.nonEmpty) {
+      sb.append("## 八、评论情感分类\n\n")
+      sb.append(table(Seq("模型", "准确率", "Macro-F1", "ROC-AUC"),
+        sent.map(r => Seq(r.getOrElse("model", ""), r.getOrElse("accuracy", ""), r.getOrElse("macro_f1", ""), r.getOrElse("roc_auc", "")))))
+    }
+
+    // 九、趋势预测
+    val trend = q(
+      """SELECT mae_linear, rmse_linear, wape_linear, mae_moving_average, wape_moving_average, wape_persistence, wape_rf
+        |FROM product_trend_predictions WHERE prediction_type='future_forecast' AND wape_linear IS NOT NULL LIMIT 1""".stripMargin).headOption
+    if (trend.nonEmpty) {
+      val t = trend.get
+      sb.append("## 九、商品评论趋势预测\n\n")
+      sb.append(s"- 持续法：WAPE ${t.getOrElse("wape_persistence", "")}\n")
+      sb.append(s"- 移动平均：WAPE ${t.getOrElse("wape_moving_average", "")}\n")
+      sb.append(s"- 线性回归：MAE ${t.getOrElse("mae_linear", "")}，RMSE ${t.getOrElse("rmse_linear", "")}，WAPE ${t.getOrElse("wape_linear", "")}\n")
+      sb.append(s"- 随机森林：WAPE ${t.getOrElse("wape_rf", "")}\n\n")
+    }
+
+    // 十、实时预警
+    val alertPath = sys.props.get("flink.alerts.path")
+      .orElse(sys.env.get("FLINK_ALERTS_PATH"))
+      .getOrElse {
+        val outputDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
+        s"$outputDir/flink_alerts.jsonl"
+      }
+    val alertLines =
+      try {
+        val src = scala.io.Source.fromFile(alertPath, "UTF-8")
+        try src.getLines().toList finally src.close()
+      } catch { case _: Throwable => Nil }
+    sb.append("## 十、实时预警\n\n")
+    if (alertLines.isEmpty) {
+      sb.append("当前没有实时预警记录。\n")
+    } else {
+      val mapper = new com.fasterxml.jackson.databind.ObjectMapper()
+      sb.append(s"累计预警记录 ${alertLines.size} 条，最近 5 条：\n\n")
+      val items = alertLines.takeRight(5).reverse.flatMap { line =>
+        try {
+          val n = mapper.readTree(line)
+          val asin = n.path("parent_asin").asText("")
+          Some(Seq(asin, hive.titleOf(asin), n.path("alert_type").asText(""),
+            n.path("alert_level").asText(""), n.path("alert_description").asText("")))
+        } catch { case _: Throwable => None }
+      }
+      sb.append(table(Seq("ASIN", "商品名称", "预警类型", "等级", "说明"), items))
+    }
+
+    sb.append("\n---\n报告由系统根据已持久化的分析结果自动生成，数据更新后重新导出即可。\n")
+    sb.toString()
+  }
+
+  @GetMapping(Array("/markdown"))
+  def markdown(): ResponseEntity[String] = {
+    val md = buildReport()
+    ResponseEntity.ok()
+      .header(HttpHeaders.CONTENT_TYPE, "text/markdown; charset=UTF-8")
+      .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"amazon_reviews_analysis_report.md\"")
+      .body(md)
+  }
+}

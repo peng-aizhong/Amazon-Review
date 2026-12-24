@@ -47,6 +47,7 @@ const routes = [
   { path: '/alert', meta: { title: '实时预警', icon: '⚡' } },
   { path: '/rag', meta: { title: 'RAG 智能问答', icon: '✦' } },
   { path: '/agent', meta: { title: '智能体 Agent', icon: '⟡' } },
+  { path: '/compare', meta: { title: '商品对比分析', icon: '⇄' } },
   { path: '/jobs', meta: { title: '实验任务', icon: '▶' } },
     { path: '/sql', meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]

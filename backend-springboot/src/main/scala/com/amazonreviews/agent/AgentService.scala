@@ -55,6 +55,8 @@ class AgentService(hive: HiveService) {
       """{"type":"object","properties":{"sql":{"type":"string","description":"要执行的只读 SQL 查询"}},"required":["sql"]}"""),
     ToolDef("search_products", "按商品名称关键字搜索商品，返回 ASIN 与标题。",
       """{"type":"object","properties":{"query":{"type":"string","description":"商品名称或品牌关键字"},"limit":{"type":"integer","description":"返回条数，1-20"}},"required":["query"]}"""),
+    ToolDef("compare_products", "对比两个指定 ASIN 商品：返回两者的基础信息、风险等级与各风险维度、聚类标签，便于比较哪个更值得关注。",
+      """{"type":"object","properties":{"asin1":{"type":"string","description":"第一个商品 ASIN"},"asin2":{"type":"string","description":"第二个商品 ASIN"}},"required":["asin1","asin2"]}"""),
     ToolDef("product_info", "查询指定 ASIN 商品的基础信息：标题、分类、平均评分、评分数量、价格、品牌。",
       """{"type":"object","properties":{"asin":{"type":"string","description":"商品 ASIN，如 B09XXJ5XNG"}},"required":["asin"]}"""),
     ToolDef("product_risk", "查询指定 ASIN 商品的风险评估结果：风险等级、综合风险分、低评分率、异常比例、重复比例、风险原因等。",
@@ -191,6 +193,35 @@ class AgentService(hive: HiveService) {
         val lim = Math.min(20, Math.max(1, a.path("limit").asInt(8)))
         val rows = hive.searchProducts(q, lim).map(strNode)
         mapper.valueToTree(rows.asJava)
+
+      case "compare_products" =>
+        val a1 = safeAsin(a.path("asin1").asText(""))
+        val a2 = safeAsin(a.path("asin2").asText(""))
+        if (a1 == a2) throw new IllegalArgumentException("请提供两个不同的商品 ASIN")
+        def one(asin: String): ObjectNode = {
+          val p = hive.query(
+            s"""SELECT parent_asin, title, main_category, average_rating, rating_number, price, store
+               |FROM products WHERE parent_asin='$asin' LIMIT 1""".stripMargin).headOption.getOrElse(Map("parent_asin" -> asin))
+          val pFixed = if (p.get("title").exists(v => v != null && v.nonEmpty)) p else p + ("title" -> hive.titleOf(asin))
+          val r = hive.query(
+            s"""SELECT parent_asin, risk_level, product_risk_score, low_rating_ratio, anomaly_ratio,
+               |  duplicate_ratio, user_risk_ratio, burst_score, risk_reason, review_count, avg_rating
+               |FROM product_risk_results WHERE parent_asin='$asin' LIMIT 1""".stripMargin).headOption.getOrElse(Map.empty[String, String])
+          val c = hive.query(
+            s"""SELECT cluster_id, cluster_label FROM product_clusters WHERE parent_asin='$asin' LIMIT 1""".stripMargin)
+            .headOption.getOrElse(Map.empty[String, String])
+          val o = mapper.createObjectNode()
+          o.set[JsonNode]("product", strNode(pFixed))
+          o.set[JsonNode]("risk", strNode(r))
+          o.set[JsonNode]("cluster", strNode(c))
+          o
+        }
+        val o = mapper.createObjectNode()
+        o.put("asin1", a1)
+        o.put("asin2", a2)
+        o.set[JsonNode]("product1", one(a1))
+        o.set[JsonNode]("product2", one(a2))
+        o
 
       case "product_info" =>
         val asin = safeAsin(a.path("asin").asText(""))
@@ -617,6 +648,28 @@ class AgentService(hive: HiveService) {
       return okAns(s"已执行 SQL，返回 ${res.path("row_count").asText()} 行。\n列：$cols\n前几行：\n$rows", res)
     }
 
+    val asinMatches = "(?i)\\bB0[A-Z0-9]{8}\\b".r.findAllIn(q).map(_.toUpperCase).toSeq.distinct
+    // 1-B. 两个 ASIN 的对比问题
+    if (asinMatches.size >= 2 && (q.contains("对比") || q.contains("比较") || q.contains("哪个") || q.contains("区别") ||
+      q.toLowerCase.contains("compare") || q.toLowerCase.contains(" vs "))) {
+      val args = mapper.createObjectNode()
+      args.put("asin1", asinMatches(0)); args.put("asin2", asinMatches(1))
+      val res = run("compare_products", args)
+      def brief(key: String): String = {
+        val side = res.path(key)
+        val p = side.path("product"); val r = side.path("risk"); val c = side.path("cluster")
+        val title = p.path("title").asText(p.path("parent_asin").asText("")).take(40)
+        val hasRisk = !r.isMissingNode && r.size() > 0 && !r.path("risk_level").asText("").isEmpty
+        val riskTxt =
+          if (hasRisk) s"风险等级 ${riskLevelZh(r.path("risk_level").asText())}，风险分 ${r.path("product_risk_score").asText("")}，低评分率 ${r.path("low_rating_ratio").asText("")}，异常比例 ${r.path("anomaly_ratio").asText("")}，评论数 ${r.path("review_count").asText("")}"
+          else "暂无风险评估记录"
+        val clusterTxt = if (c.path("cluster_label").asText("").nonEmpty) s"，聚类：${c.path("cluster_label").asText("")}" else ""
+        s"${p.path("parent_asin").asText("")} $title：平均评分 ${p.path("average_rating").asText("-")}，$riskTxt$clusterTxt"
+      }
+      val ans = s"两个商品对比如下：\nA. ${brief("product1")}\nB. ${brief("product2")}\n" +
+        "如需逐项图表对比，可到左侧“商品对比分析”页面查看雷达图、评分分布和趋势曲线。以上风险等级为相对分级，不等于商品实际故障概率。"
+      return okAns(ans, res)
+    }
     val asin = asinIn(q)
     val counting = Seq("多少", "几个", "几种", "几条", "几类", "数量", "总数", "总共", "一共").exists(q.contains)
 

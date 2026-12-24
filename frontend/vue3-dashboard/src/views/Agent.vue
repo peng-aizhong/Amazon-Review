@@ -69,6 +69,7 @@ const examples = [
   '最近的实时预警有哪些？',
   '搜索 weather radio 相关的商品',
   '商品 B09XXJ5XNG 的风险如何？',
+  '对比 B09XXJ5XNG 和 B000P708NM 两个商品',
   'SELECT anomaly_level, COUNT(*) cnt FROM review_anomaly_results GROUP BY anomaly_level'
 ]
 

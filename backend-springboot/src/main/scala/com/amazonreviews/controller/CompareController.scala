@@ -80,6 +80,30 @@ class CompareController(hive: HiveService) {
        |FROM product_trend_predictions WHERE parent_asin='$asin'
        |ORDER BY target_month LIMIT 60""".stripMargin))
 
+  @GetMapping(Array("/product/detail"))
+  def productDetail(@RequestParam(name = "asin", required = false) asin: String): String = {
+    try {
+      val a = safeAsin(asin)
+      val root = mapper.createObjectNode()
+      root.put("asin", a)
+      root.set[JsonNode]("product", product(a))
+      root.set[JsonNode]("risk", risk(a))
+      root.set[JsonNode]("cluster", cluster(a))
+      root.set[JsonNode]("rating_dist", ratingDist(a))
+      root.set[JsonNode]("trend", trend(a))
+      val reviews = q(
+        s"""SELECT user_id, rating, review_date, helpful_vote, verified_purchase, title,
+           |  LEFT(text, 300) AS text_preview
+           |FROM reviews WHERE parent_asin='$a'
+           |ORDER BY CAST(helpful_vote AS BIGINT) DESC LIMIT 5""".stripMargin)
+      root.set[JsonNode]("reviews", arrNode(reviews))
+      ApiResponse.ok(mapper.writeValueAsString(root))
+    } catch {
+      case e: Throwable =>
+        ApiResponse.err(400, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
+    }
+  }
+
   @GetMapping(Array("/compare"))
   def compare(@RequestParam(name = "asin1", required = false) asin1: String,
               @RequestParam(name = "asin2", required = false) asin2: String): String = {

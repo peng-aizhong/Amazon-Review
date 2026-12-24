@@ -170,7 +170,10 @@ object FlinkAlertJob {
       .process(new DedupAlertFunction())
 
     // 落盘供前端读取（JSONL）：复用单个 writer，避免每条告警重新打开文件
-    val outDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
+    val outDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR",
+      if (System.getProperty("os.name", "").toLowerCase.contains("win"))
+        "D:\\AmazonReviews\\data\\model_output"
+      else "/analysis/output")
     val outPath = sys.props.get("flink.alerts.path")
       .orElse(sys.env.get("FLINK_ALERTS_PATH"))
       .getOrElse(java.nio.file.Paths.get(outDir, "flink_alerts.jsonl").toString)

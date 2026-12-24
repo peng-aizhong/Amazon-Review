@@ -4,6 +4,8 @@ import org.apache.spark.ml.feature.VectorAssembler
 import org.apache.spark.ml.regression.{LinearRegression, RandomForestRegressor}
 import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.functions._
+import org.apache.spark.sql.types._
+import scala.jdk.CollectionConverters._
 import org.apache.spark.sql.expressions.Window
 
 /**
@@ -64,7 +66,10 @@ object ProductTrendJob {
       monthRange.filter(m => m >= start && m <= end)
         .foreach(m => fillRows += ((asin, m)))
     }
-    val grid = spark.createDataset(fillRows.toSeq).toDF("parent_asin", "month")
+    val gridSchema = StructType(Seq(
+      StructField("parent_asin", StringType), StructField("month", StringType)))
+    val grid = spark.createDataFrame(
+      fillRows.toSeq.map(r => Row(r._1, r._2)).asJava, gridSchema)
     val filled = grid.join(monthly, Seq("parent_asin", "month"), "left")
       .na.fill(0.0, Seq("monthly_review_count"))
       .withColumn("has_reviews", when(col("monthly_review_count") > 0, 1).otherwise(0))
@@ -224,10 +229,17 @@ object ProductTrendJob {
           )
         }
 
-    val featureImportance = (
+    // 显式 schema 构造（避免 Spark 4 下 Seq[case class].toDF() 的隐式编码器报 UnboundRowEncoder）
+    val fiSchema = StructType(Seq(
+      StructField("model", StringType), StructField("feature", StringType),
+      StructField("weight", DoubleType), StructField("abs_weight", DoubleType),
+      StructField("direction", StringType), StructField("rank", IntegerType)))
+    val importanceSeq =
       importanceRows("linear_regression", lrModel.coefficients.toArray, directional = true) ++
         importanceRows("random_forest", rfModel.featureImportances.toArray, directional = false)
-    ).toDF().withColumn("batch_id", lit(bid))
+    val featureImportance = spark.createDataFrame(
+      importanceSeq.map(f => Row(f.model, f.feature, f.weight, f.abs_weight, f.direction, f.rank)).asJava,
+      fiSchema).withColumn("batch_id", lit(bid))
     JobUtils.saveAsHive(featureImportance, "trend_feature_importance", bid)
 
     // 使用最近 13 个月真实序列构造下一月特征。
@@ -249,28 +261,28 @@ object ProductTrendJob {
         ).as("seq")
       )
 
-    val futureFeatUdf = udf { (seq: Seq[Row]) =>
-      val ys = seq.map(_.getAs[Double]("yc")).toArray
-      val n = ys.length
-      def at(k: Int): Double = if (k >= 0 && k < n) ys(k) else 0.0
-      val lag1 = at(n - 1)
-      val lag2 = at(n - 2)
-      val lag3 = at(n - 3)
-      val lag6 = at(n - 6)
-      val lag12 = at(n - 12)
-      val rm3 = if (n >= 3) ys.slice(n - 3, n).sum / 3.0 else 0.0
-      val rm6 = if (n >= 6) ys.slice(n - 6, n).sum / 6.0 else 0.0
-      val rm12 = if (n >= 12) ys.slice(n - 12, n).sum / 12.0 else 0.0
-      val g3 = (lag1 - rm3) / math.max(rm3, 1.0)
-      val g6 = (lag1 - rm6) / math.max(rm6, 1.0)
-      Seq(lag1, lag2, lag3, lag6, lag12, rm3, rm6, rm12, g3, g6).map(_.toDouble)
-    }
+    // 用 SQL 数组函数构造特征（原来用 Seq[Row] 参数的 UDF，在 Spark 4 下会触发
+    // UnboundRowEncoder 绑定失败；纯表达式还避免了 Row→Scala 序列化开销）
+    def ycAt(offset: Int) =
+      coalesce(element_at(col("seq"), lit(offset)).getField("yc"), lit(0.0))
+    val seqN = size(col("seq"))
+    val lag1 = ycAt(-1); val lag2 = ycAt(-2); val lag3 = ycAt(-3)
+    val lag6 = ycAt(-6); val lag12 = ycAt(-12)
+    def meanAt(k: Int) =
+      when(seqN >= k, (1 to k).map(i => ycAt(-i)).reduce(_ + _) / lit(k.toDouble))
+        .otherwise(lit(0.0))
+    val rm3 = meanAt(3); val rm6 = meanAt(6); val rm12 = meanAt(12)
+    val g3 = (lag1 - rm3) / greatest(rm3, lit(1.0))
+    val g6 = (lag1 - rm6) / greatest(rm6, lit(1.0))
 
     val futureFeat = histSeq
-      .withColumn("feats", futureFeatUdf(col("seq")))
+      .withColumn("f0", lag1).withColumn("f1", lag2).withColumn("f2", lag3)
+      .withColumn("f3", lag6).withColumn("f4", lag12)
+      .withColumn("f5", rm3).withColumn("f6", rm6).withColumn("f7", rm12)
+      .withColumn("f8", g3).withColumn("f9", g6)
       .select(
         (Seq(col("parent_asin")) ++
-          (0 until 10).map(i => col("feats").getItem(i).as(s"f$i"))): _*
+          (0 until 10).map(i => col(s"f$i"))): _*
       )
     val futureAssembler = new VectorAssembler()
       .setInputCols((0 until 10).map(i => s"f$i").toArray)

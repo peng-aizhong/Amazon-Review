@@ -6,7 +6,6 @@ import Sentiment from './views/Sentiment.vue'
 import Duplicate from './views/Duplicate.vue'
 import Users from './views/Users.vue'
 import Graph from './views/Graph.vue'
-import GraphSage from './views/GraphSage.vue'
 import Risk from './views/Risk.vue'
 import Clusters from './views/Clusters.vue'
 import Explainability from './views/Explainability.vue'
@@ -24,7 +23,6 @@ const routes = [
   { path: '/duplicate', component: Duplicate, meta: { title: '近重复评论', icon: '⧉' } },
   { path: '/users', component: Users, meta: { title: '用户异常行为', icon: '◉' } },
   { path: '/graph', component: Graph, meta: { title: '用户—商品关系图', icon: '◎' } },
-  { path: '/graphsage', component: GraphSage, meta: { title: 'GraphSAGE 图分析', icon: '⬡' } },
   { path: '/risk', component: Risk, meta: { title: '商品风险评估', icon: '▲' } },
   { path: '/clusters', component: Clusters, meta: { title: '商品 KMeans 分群', icon: '◫' } },
   { path: '/explainability', component: Explainability, meta: { title: '模型可解释性', icon: '⌕' } },

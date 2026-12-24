@@ -157,3 +157,32 @@
   需在下次启动后按序重跑：`anomaly → duplicate → user_anomaly → risk → louvain → graph_risk → trend → kmeans → review_stats`。
 - env 提示：本机验证期间 Docker、Hive Metastore 未运行，使用 `AMAZON_USE_HIVE=false` 启动；
   正式演示前请启动 `docker compose -f docker/compose/hive-compose.yml up -d`（或 `start-project.ps1` 原有流程）。
+
+---
+
+## 七、00:00–01:10 补充修复（前端数据加载 + 数据清洗影响）
+
+### 前端
+- 按用户要求**移除 GraphSAGE 图分析**：删除导航项、路由、`views/GraphSage.vue`，并重建 `dist`。
+- 逐接口排查后修复：35 个前端数据接口从「13 个空 + 1 个 500」变为 **35/35 有数据、无报错**。
+
+### 原因 1：结果表缺失 → 重跑全部 Spark 作业
+- `review_stats` ✓（5 张表）、`user_anomaly` ✓、`louvain` ✓（修复后）、`graph_risk` ✓（462,130 行）、
+  `kmeans` ✓（K=4, silhouette 0.3417）、`trend` ✓（WAPE 60–62%，future 780 行）、
+  `alert_ingest` ✓（`flink_alerts` 4,981 行）、`anomaly` ✓、`duplicate` pairs ✓（73,989 行，sha1/simhash/minhash）、
+  `risk` ✓（阈值 med=0.2376 / high=0.3376）。
+- **Louvain 修复**：同步批量更新在二团图上互相迁移导致自检失败 → 改为 (原社区, 目标社区) 合并边 +
+  连通分量归并到最小社区号；`selfTest=true`。
+- **趋势预测修复**：`udf { (seq: Seq[Row]) => ... }` 在 Spark 4 触发 `UnboundRowEncoder` →
+  改用 SQL 数组函数 `element_at/size/greatest` 构造 lag/rolling 特征。
+- **告警路径修复**：`/api/data/alerts` 本地找不到 `AMAZON_OUTPUT_DIR` 时回退到
+  `data/model_output/flink_alerts.jsonl`；FlinkAlertJob 的 Windows 默认输出目录同步。
+
+### 原因 2：23:06 外部数据清洗（dataprocessed_updated.py）→ 已适配
+- 该脚本对评论做文本规范化 + 去重：500,000 → **494,476 行**（原带 review_id 版本备份在
+  `processed/_backup/20261224_230643/`，新文件**没有 review_id 列**），导致 `duplicate=0`、`risk` 无法通过快照校验。
+- 已按**清洗后的数据**重新回填 `review_id = sha256(user_id||parent_asin||timestamp||title||text)`
+  （494,476 行全部唯一，无重复内容），并重启后端重新注册表后按序重跑上述作业。
+- ⚠️ **RAG 评论索引与新数据不一致**：现有索引（499,972 文档）基于清洗前 500,000 份文本（含规范化前文本的哈希 id），
+  与新 `processed` 的 review_id 对不上；需要重新构建 `reviews` 索引（约 2–3 小时，可断点续建）。
+- ⚠️ `duplicate_review_groups` 仍缺失（duplicate 作业在写 groups 前被环境终止；pairs 已完整）。

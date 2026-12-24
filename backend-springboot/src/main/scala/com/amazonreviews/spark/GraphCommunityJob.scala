@@ -102,11 +102,26 @@ object GraphCommunityJob {
         (id, bestComm)
       }
 
-      val next = Graph(moved, current.edges, 0L)
-      val changed = current.vertices.join(next.vertices)
+      // 同步批量更新下，同一社区的节点可能选到不同目标（互相迁移 → 标签振荡），
+      // 因此把 (原社区, 目标社区) 视为合并边，对社区小图求连通分量：
+      // 同分量社区归并到最小社区号（确定性、社区只合并不分裂 → 必收敛）。
+      val ownByVertex = current.vertices.join(moved) // (id, (own, best))
+      val mergeEdges = ownByVertex
+        .filter { case (_, (own, best)) => own != best }
+        .map { case (_, (own, best)) => Edge(own, best, 1.0) }
+        .distinct()
+      val nextVertices: Graph[Long, Double] =
+        if (mergeEdges.isEmpty()) current
+        else {
+          val cg = Graph.fromEdges[Long, Double](mergeEdges, 0L).connectedComponents()
+          val canon = cg.vertices.collect().toMap // 社区标签 -> 连通分量最小标签
+          val nv = ownByVertex.map { case (id, (own, _)) => (id, canon.getOrElse(own, own)) }
+          Graph[Long, Double](nv, current.edges, 0L)
+        }
+      val changed = current.vertices.join(nextVertices.vertices)
         .filter { case (_, (a, b)) => a != b }.count()
-      val q = modularity(next, m)
-      current = next
+      val q = modularity(nextVertices, m)
+      current = nextVertices
       JobUtils.log(f"[louvain] pass=$pass changed=$changed Q=$q%.6f (ΔQ=${q - lastQ}%.6f)")
       lastQ = q
       // 收敛：无节点迁移，或达到最大轮数

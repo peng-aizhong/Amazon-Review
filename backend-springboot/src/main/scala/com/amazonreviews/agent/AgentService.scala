@@ -57,6 +57,8 @@ class AgentService(hive: HiveService) {
       """{"type":"object","properties":{"query":{"type":"string","description":"商品名称或品牌关键字"},"limit":{"type":"integer","description":"返回条数，1-20"}},"required":["query"]}"""),
     ToolDef("compare_products", "对比两个指定 ASIN 商品：返回两者的基础信息、风险等级与各风险维度、聚类标签，便于比较哪个更值得关注。",
       """{"type":"object","properties":{"asin1":{"type":"string","description":"第一个商品 ASIN"},"asin2":{"type":"string","description":"第二个商品 ASIN"}},"required":["asin1","asin2"]}"""),
+    ToolDef("user_profile", "查询指定用户 ID 的画像与异常行为评估：评论数、平均评分、商品数、评论频率、UserRisk 风险分、异常等级和原因。",
+      """{"type":"object","properties":{"user_id":{"type":"string","description":"用户 ID"}},"required":["user_id"]}"""),
     ToolDef("product_info", "查询指定 ASIN 商品的基础信息：标题、分类、平均评分、评分数量、价格、品牌。",
       """{"type":"object","properties":{"asin":{"type":"string","description":"商品 ASIN，如 B09XXJ5XNG"}},"required":["asin"]}"""),
     ToolDef("product_risk", "查询指定 ASIN 商品的风险评估结果：风险等级、综合风险分、低评分率、异常比例、重复比例、风险原因等。",
@@ -193,6 +195,22 @@ class AgentService(hive: HiveService) {
         val lim = Math.min(20, Math.max(1, a.path("limit").asInt(8)))
         val rows = hive.searchProducts(q, lim).map(strNode)
         mapper.valueToTree(rows.asJava)
+
+      case "user_profile" =>
+        val uid = a.path("user_id").asText("").trim
+        if (!uid.matches("[A-Za-z0-9_-]{3,64}")) throw new IllegalArgumentException("user_id 格式不合法")
+        val prof = hive.query(
+          s"""SELECT user_id, review_count, avg_rating, rating_variance, low_rating_count, high_rating_count
+             |FROM v_user_features WHERE user_id='$uid' LIMIT 1""".stripMargin).headOption.getOrElse(Map.empty[String, String])
+        val anom = hive.query(
+          s"""SELECT user_id, review_count, avg_rating, rating_variance, product_count,
+             |  review_frequency, short_interval_count, user_risk_score, anomaly_reason, anomaly_level
+             |FROM user_anomaly_results WHERE user_id='$uid' LIMIT 1""".stripMargin).headOption.getOrElse(Map.empty[String, String])
+        val o = mapper.createObjectNode()
+        o.put("user_id", uid)
+        o.set[JsonNode]("profile", strNode(prof))
+        o.set[JsonNode]("anomaly", strNode(anom))
+        o
 
       case "compare_products" =>
         val a1 = safeAsin(a.path("asin1").asText(""))
@@ -646,6 +664,27 @@ class AgentService(hive: HiveService) {
         res.path("columns").elements().asScala.map(c => r.path(c.asText()).asText("")).mkString(" | ")
       }.mkString("\n")
       return okAns(s"已执行 SQL，返回 ${res.path("row_count").asText()} 行。\n列：$cols\n前几行：\n$rows", res)
+    }
+
+    // 1-A. 用户画像 / 用户风险问题（用户 ID 一般为 16~24 位大写字母数字）
+    val uidMatches = "(?i)\\b[A-Z0-9]{16,40}\\b".r.findAllIn(q).map(_.toUpperCase).toSeq.distinct
+      .filterNot(_.matches("B0[A-Z0-9]{8}"))
+    if (uidMatches.nonEmpty && (q.contains("用户") || q.toLowerCase.contains("user") || q.contains("画像") || q.contains("刷单") || q.contains("风险分"))) {
+      val res = runWith("user_profile", "user_id", uidMatches.head)
+      val p = res.path("profile"); val an = res.path("anomaly")
+      if (p.size() == 0 && an.size() == 0) {
+        return okAns(s"没有找到用户 ${uidMatches.head} 的画像或异常评估记录，请确认用户 ID 是否完整。", res)
+      }
+      val lv = an.path("anomaly_level").asText("") match {
+        case "high" => "高异常"; case "medium" => "中异常"; case "low" => "低异常"; case "normal" => "正常"; case x => x
+      }
+      val ans = s"用户 ${uidMatches.head}：评论数 ${an.path("review_count").asText(p.path("review_count").asText("-"))} 条，" +
+        s"平均评分 ${p.path("avg_rating").asText("-")}，涉及商品 ${an.path("product_count").asText("-")} 个，" +
+        s"UserRisk 风险分 ${an.path("user_risk_score").asText("-")}" +
+        (if (lv.nonEmpty) s"，异常等级：$lv" else "") +
+        (if (an.path("anomaly_reason").asText("").nonEmpty) s"，异常原因：${an.path("anomaly_reason").asText("")}" else "") +
+        "。风险分是相对分级，建议结合评论明细人工复核。"
+      return okAns(ans, res)
     }
 
     val asinMatches = "(?i)\\bB0[A-Z0-9]{8}\\b".r.findAllIn(q).map(_.toUpperCase).toSeq.distinct

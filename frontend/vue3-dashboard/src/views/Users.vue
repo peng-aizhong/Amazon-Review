@@ -15,7 +15,9 @@
         </tr></thead>
         <tbody>
           <tr v-for="(r, i) in items" :key="i">
-            <td class="mono">{{ r.user_label || r.user_id }}</td>
+            <td class="mono">
+              <router-link style="color:inherit" :to="{ path: '/user', query: { user_id: r.user_id } }">{{ r.user_label || r.user_id }}</router-link>
+            </td>
             <td>{{ r.review_count }}</td>
             <td>{{ fmt(r.avg_rating) }}</td>
             <td>{{ r.product_count }}</td>

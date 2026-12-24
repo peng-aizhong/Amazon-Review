@@ -17,6 +17,7 @@ import RagChat from './views/RagChat.vue'
 import Agent from './views/Agent.vue'
 import Compare from './views/Compare.vue'
 import ProductDetail from './views/ProductDetail.vue'
+import UserDetail from './views/UserDetail.vue'
 
 const routes = [
   { path: '/', component: Overview, meta: { title: '系统总览', icon: '◈' } },
@@ -35,6 +36,7 @@ const routes = [
   { path: '/agent', component: Agent, meta: { title: '智能体 Agent', icon: '⟡' } },
   { path: '/compare', component: Compare, meta: { title: '商品对比分析', icon: '⇄' } },
   { path: '/product', component: ProductDetail, meta: { title: '商品详情分析', icon: '◍' } },
+  { path: '/user', component: UserDetail, meta: { title: '用户画像详情', icon: '☺' } },
   { path: '/jobs', component: Jobs, meta: { title: '实验任务', icon: '▶' } },
   { path: '/sql', component: HiveSql, meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]

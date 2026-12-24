@@ -49,6 +49,7 @@ const routes = [
   { path: '/agent', meta: { title: '智能体 Agent', icon: '⟡' } },
   { path: '/compare', meta: { title: '商品对比分析', icon: '⇄' } },
   { path: '/product', meta: { title: '商品详情分析', icon: '◍' } },
+  { path: '/user', meta: { title: '用户画像详情', icon: '☺' } },
   { path: '/jobs', meta: { title: '实验任务', icon: '▶' } },
     { path: '/sql', meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]

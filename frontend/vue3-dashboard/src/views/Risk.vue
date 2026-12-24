@@ -10,11 +10,21 @@
       <div class="panel"><h3>风险 Top10 商品</h3><div ref="barRef" class="chart2"></div></div>
     </div>
     <div class="panel">
-      <h3>高/中风险商品列表
-        <select v-model="level" @change="load">
-          <option value="">全部</option>
-          <option value="high">高风险</option><option value="medium">中风险</option><option value="low">低风险</option>
-        </select>
+      <h3 class="list-head">高/中风险商品列表
+        <span class="filters">
+          <input v-model="keyword" class="search-input" placeholder="搜索商品名称或 ASIN" @keyup.enter="load" />
+          <select v-model="level" @change="load">
+            <option value="">全部</option>
+            <option value="high">高风险</option><option value="medium">中风险</option><option value="low">低风险</option>
+          </select>
+          <select v-model="sort" @change="load">
+            <option value="score">按风险分排序</option>
+            <option value="reviews">按评论数排序</option>
+            <option value="low_rating">按低评分率排序</option>
+            <option value="anomaly">按异常比例排序</option>
+          </select>
+          <button class="btn-primary" style="padding:6px 12px;font-size:12.5px" @click="load">搜索</button>
+        </span>
       </h3>
       <table>
         <thead><tr>
@@ -87,7 +97,7 @@ import * as echarts from 'echarts'
 import api from '../api.js'
 import { riskText, reasonText } from '../labels.js'
 
-const items = ref([]); const level = ref('')
+const items = ref([]); const level = ref(''); const keyword = ref(''); const sort = ref('score')
 const pieRef = ref(null); const barRef = ref(null)
 const aiPanelRef = ref(null)
 const selectedProduct = ref(null)
@@ -97,7 +107,7 @@ const explainError = ref('')
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const arr = (d) => Array.isArray(d) ? d : []
 
-async function load() { items.value = arr(await api.riskList(level.value)) }
+async function load() { items.value = arr(await api.riskList(level.value, keyword.value.trim(), sort.value)) }
 
 async function startExplain(row) {
   selectedProduct.value = row
@@ -175,4 +185,7 @@ onMounted(async () => {
 .evidence-text { max-width: 620px; white-space: normal; line-height: 1.5; }
 h4 { margin: 18px 0 8px; color: var(--text-2); }
 .err { color: #b91c1c; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 400; }
+.search-input { padding: 6px 10px; border: 1px solid var(--border, #d0d7de); border-radius: 6px; font-size: 12.5px; min-width: 200px; }
 </style>

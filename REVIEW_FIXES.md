@@ -114,3 +114,46 @@
 5. 正式报告（模板 24 页）与真实运行截图；用户个人信息/分工/参考文献；
 6. GraphSAGE popularity-matched 负采样重评估；
 7. 异常/近重复/风险的人工复核与敏感性分析。
+
+---
+
+## 六、本轮最终验证结果（2026-12-24 23:30）
+
+### RAG 索引重建（完成）
+- `reviews` 索引：**499,972 文档**（`text` 非空过滤），`DONE` + `metrics.json` 已写入；
+  向量化 **122,119 条（24.43%）**；构建中断两次后断点续建成功。
+- `GET /api/rag/status`：`embedding_model=bge-small-en-v1.5(onnx-int8)`、`embedding_is_onnx=true`、
+  `review_vector_coverage={total:499972,indexed:499972,vectorized:122119}`。
+
+### RAG 评测结果（27 条 / 6 类，规则弱标注）
+
+| 指标 | bm25 | vec | rrf | rrf_rerank |
+|---|---|---|---|---|
+| Hit@8 | 0.5926 | **0.6296** | 0.5926 | 0.5556 |
+| Recall@8 | 0.2723 | 0.2731 | 0.2723 | 0.2676 |
+| Precision@8 | 0.2037 | 0.2269 | 0.2037 | 0.1991 |
+| MRR | **0.4204** | 0.3368 | 0.4204 | 0.4078 |
+| NDCG@8 | 0.2897 | 0.2660 | 0.2897 | 0.2894 |
+| 平均延迟(s) | 1.35 | 2.14 | 1.61 | 1.56 |
+
+- 全模式：`same_asin_ratio=0.9352`、`product_hit=0.9630`、`citation_accuracy=1.0`、
+  `faithfulness_extractive=1.0`、`context_ok=1.0`。
+- 按类别 Hit@8（rrf）：ASIN 精确 0.90 / 中文属性 0.333 / 品牌品类 0 / 对比 0 / 多轮指代 0.75 / 推荐 1.0。
+- **发现**：
+  1. RRF 与 BM25 结果几乎完全一致（RRF 的 k=60 下若两路 top 互不重叠，top-1 得分并列 1/61，
+     融合未产生区分度）——RRF 参数/加权有待调优；
+  2. **交叉编码器 Reranker 未带来提升**（Hit@8 0.556 vs 0.593、MRR 0.408 vs 0.420）——
+     通用 ms-marco 模型与"电商评论+中文问题"领域不匹配，如实记录为负结果；
+  3. 中文属性查询（attr_cn）与对比类偏弱：属性词映射靠人工词典，证据排序靠 BM25 关键词；
+  4. 品牌品类定位已修复为"全量标题多词打分 + 标题开头品牌词加分"，
+     Blink/Audio-Technica/Midland 三条均可定位到对应品牌商品；
+     brand 类 Hit@8=0 主要是弱标注 gold 绑定到"期望 ASIN 的 helpful 评论"而系统定位到同品牌同品类另一型号所致。
+- 评测结果文件：`experiments/rag_eval/eval_results_{bm25,vec,rrf,rrf_rerank}.json`。
+
+### 已重跑 / 未完成的 Spark 作业（data/analysis）
+- `review_anomaly_results`：✅ 已按新 review_id 重跑（494,476 行，含 `_2` 消歧 ID）；
+- `duplicate_review_pairs`：部分（94,900 行，作业耗时过长被中断，需重跑）；`duplicate_review_groups` 缺失；
+- `product_risk_results`、`user_anomaly_results`、graph/trend 等：**未重跑**（本轮时间不足/依赖 duplicate 等），
+  需在下次启动后按序重跑：`anomaly → duplicate → user_anomaly → risk → louvain → graph_risk → trend → kmeans → review_stats`。
+- env 提示：本机验证期间 Docker、Hive Metastore 未运行，使用 `AMAZON_USE_HIVE=false` 启动；
+  正式演示前请启动 `docker compose -f docker/compose/hive-compose.yml up -d`（或 `start-project.ps1` 原有流程）。

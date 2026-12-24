@@ -89,10 +89,27 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     }
     if (asinFilter.isEmpty) {
       val locWords = QueryNormalizer.locationTerms(q)
-      val candidates = locWords.flatMap(w => hive.searchProducts(w, 2)).distinct
-      candidates.headOption.foreach { c =>
-        asinFilter = c.getOrElse("parent_asin", "")
-        locatedBy = c.getOrElse("product_title", "")
+      // 连续英文词组（如 "Amazon Basics" / "Midland WR120"）整体参与匹配，避免拆词后选错商品
+      val phrases = "[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)+".r
+        .findAllIn(q).map(_.trim).toSeq.map(_.toLowerCase)
+      val terms = (phrases ++ locWords.map(_.toLowerCase)).distinct.take(8)
+      // 对全量 2.1 万商品标题打分（避免 searchProducts 取 top5 被长度截断把目标商品筛掉）：
+      // 命中的定位词越多越好；并列时标题短者优先
+      if (terms.nonEmpty) {
+        try {
+          val titles = hive.productTitles
+          val best = titles.toSeq.map { case (asin, title) =>
+            val tl = if (title == null) "" else title.toLowerCase
+            val hits = terms.count(t => t.nonEmpty && tl.contains(t))
+            // 品牌/型号词出现在标题开头 → 更可能是该商品本体，而不是"兼容 XX"的配件
+            val sw = if (terms.exists(t => t.length >= 3 && tl.startsWith(t))) 1 else 0
+            (hits, sw, tl.length, asin)
+          }.filter(_._1 >= 1).sortBy(t => (-t._1, -t._2, t._3)).headOption
+          best.foreach { case (_, _, _, a) =>
+            asinFilter = a
+            locatedBy = Option(titles.getOrElse(a, "")).getOrElse("")
+          }
+        } catch { case e: Throwable => System.err.println(s"[rag] locate fail: ${e.getMessage}") }
       }
     }
     if (asinFilter.isEmpty) {

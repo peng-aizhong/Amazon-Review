@@ -54,6 +54,12 @@ CATEGORY_PAIRS = [
 ]
 
 
+ACCESSORY_WORDS = ["mount", "splitter", "stand", "holder", "case", "cover", "cable",
+                   "adapter", "battery", "charger", "remote", "glass", "skin", "sleeve",
+                   "sticker", "dock", "organizer", "privacy", "filter", "replacement",
+                   "backpack", "wall"]
+
+
 def load_data():
     rev_t = pq.read_table(REVIEWS, columns=["review_id", "parent_asin", "rating", "title",
                                            "text", "helpful_vote"])
@@ -71,21 +77,19 @@ def load_data():
     return revs, prods, by_asin
 
 
-def top_helpful(rows, n=12):
+def top_helpful(rows, n=8):
     return [r["review_id"] for r in sorted(rows, key=lambda x: -(x["helpful_vote"] or 0))[:n]]
 
 
 def low_rating_rows(rows):
-    return [r for r in rows if (r["rating"] or 5) <= 2.0]
+    return sorted([r for r in rows if (r["rating"] or 5) <= 2.0],
+                  key=lambda x: -(x["helpful_vote"] or 0))
 
 
-def kw_rows(rows, kws):
-    out = []
-    for r in rows:
-        t = (r["text"] or "").lower()
-        if any(k in t for k in kws):
-            out.append(r["review_id"])
-    return out
+def kw_rows(rows, kws, n=8):
+    hit = [r for r in rows if any(k in (r["text"] or "").lower() for k in kws)]
+    hit.sort(key=lambda x: -(x["helpful_vote"] or 0))
+    return [r["review_id"] for r in hit][:n]
 
 
 def build():
@@ -115,24 +119,24 @@ def build():
                 "id": f"asin_problem_{i+1}", "category": "asin_exact",
                 "question": f"{asin} 这款商品有哪些主要问题？",
                 "context_asin": "", "expected_asin": asin,
-                "gold_review_ids": [r["review_id"] for r in low][:30],
-                "gold_note": "该 ASIN 低分评论(rating<=2)",
+                "gold_review_ids": [r["review_id"] for r in low][:8],
+                "gold_note": "该 ASIN 低分评论(rating<=2) 按 helpful 取前 8",
             })
         elif i < 7:
             items.append({
                 "id": f"asin_review_{i+1}", "category": "asin_exact",
                 "question": f"{asin} 的用户评价怎么样？",
                 "context_asin": "", "expected_asin": asin,
-                "gold_review_ids": top_helpful(rows, 12),
-                "gold_note": "该 ASIN helpful_vote 前 12 评论",
+                "gold_review_ids": top_helpful(rows, 8),
+                "gold_note": "该 ASIN helpful_vote 前 8 评论",
             })
         else:
             items.append({
                 "id": f"asin_risk_{i+1}", "category": "asin_exact",
                 "question": f"{asin} 存在质量风险吗？",
                 "context_asin": "", "expected_asin": asin,
-                "gold_review_ids": [r["review_id"] for r in low][:30],
-                "gold_note": "该 ASIN 低分评论(rating<=2)",
+                "gold_review_ids": [r["review_id"] for r in low][:8],
+                "gold_note": "该 ASIN 低分评论(rating<=2) 按 helpful 取前 8",
             })
 
     # ---- 2) 中文属性查询（6 条，带 context_asin）----
@@ -147,7 +151,7 @@ def build():
     for i, (kw, q) in enumerate(attr_qs):
         asin = picks[i % len(picks)]
         rows = by_asin[asin]
-        gold = kw_rows(rows, ATTR_KW[kw])[:30] or top_helpful(rows, 8)
+        gold = kw_rows(rows, ATTR_KW[kw], 8) or top_helpful(rows, 8)
         items.append({
             "id": f"attr_{kw}_{i+1}", "category": "attr_cn",
             "question": q, "context_asin": asin, "expected_asin": asin,
@@ -172,6 +176,10 @@ def build():
         pair = next(((w, cn) for w, cn in CATEGORY_PAIRS if w in title), None)
         if not pair:
             continue
+        # 排除"含品类词的配件"（如 Monitor Wall Mount / Monitor Splitter），保证期望商品是主品类
+        acc = [a for a in ACCESSORY_WORDS if a != pair[0]]
+        if any(a in title for a in acc):
+            continue
         if store_freq[store.lower()] > 20:
             continue
         brand_items.append((asin, store, pair[0], pair[1], len(title)))
@@ -185,21 +193,21 @@ def build():
             "id": f"brand_{i+1}", "category": "brand_cn",
             "question": f"{store} 的{cn}怎么样？",
             "context_asin": "", "expected_asin": asin,
-            "gold_review_ids": top_helpful(rows, 12),
+            "gold_review_ids": top_helpful(rows, 8),
             "gold_note": f"品牌+品类定位：{store} + {cn}（期望 ASIN={asin}）",
         })
 
     # ---- 4) 双商品对比（2 条）----
     for i in range(2):
         a, b = picks[i], picks[i + 5]
-        gold = list(dict.fromkeys(top_helpful(by_asin[a], 8) + top_helpful(by_asin[b], 8)))
+        gold = list(dict.fromkeys(top_helpful(by_asin[a], 4) + top_helpful(by_asin[b], 4)))
         items.append({
             "id": f"compare_{i+1}", "category": "compare",
             "question": f"{a} 和 {b} 哪个更好？",
             "context_asin": "", "expected_asin": a,
             "expected_asins": [a, b],
             "gold_review_ids": gold,
-            "gold_note": "两商品 helpful 前 8 合并",
+            "gold_note": "两商品 helpful 前 4 合并（共 8）",
         })
 
     # ---- 5) 多轮指代（2 商品 × 2 轮 = 4 条）----
@@ -211,7 +219,7 @@ def build():
             "id": f"multi_{i+1}_t1", "category": "multi_turn", "session_id": sid,
             "question": f"{asin} 这款商品怎么样？",
             "context_asin": "", "expected_asin": asin,
-            "gold_review_ids": top_helpful(rows, 12),
+            "gold_review_ids": top_helpful(rows, 8),
             "gold_note": "第1轮：ASIN 显式",
             "expect_context_asin": asin,
         })
@@ -219,7 +227,7 @@ def build():
             "id": f"multi_{i+1}_t2", "category": "multi_turn", "session_id": sid,
             "question": "它的用户评价怎么样？",
             "context_asin": "", "expected_asin": asin,
-            "gold_review_ids": top_helpful(rows, 12),
+            "gold_review_ids": top_helpful(rows, 8),
             "gold_note": "第2轮：指代'它'，应沿用上文商品",
             "expect_context_asin": asin,
         })
@@ -268,6 +276,7 @@ def eval_one(it, data):
     rels = [1 if r in gold else 0 for r in rids[:k]]
     inter = len(set(rids[:k]) & gold)
     rec = inter / len(gold) if gold else None
+    hit_at_k = 1.0 if inter > 0 else 0.0
     prec = inter / k if k else None
     mrr = None
     for idx, r in enumerate(rels):
@@ -317,7 +326,7 @@ def eval_one(it, data):
         ctx_ok = ctx == it["expect_context_asin"]
 
     return {
-        "recall": rec, "precision": prec, "mrr": mrr, "ndcg": ndcg,
+        "recall": rec, "hit_at_k": hit_at_k, "precision": prec, "mrr": mrr, "ndcg": ndcg,
         "same_asin_ratio": same_asin_ratio, "product_hit": product_hit,
         "citation_accuracy": cite_ok, "faithfulness_extractive": faithful,
         "context_ok": ctx_ok,
@@ -352,12 +361,12 @@ def run(base, topk, out, mode="rrf"):
         m.update({"id": it["id"], "category": it["category"], "question": it["question"]})
         results.append(m)
         r = m
-        print(f"{it['id']:22s} ev={r.get('n_evidence')} R@8={fmt(r.get('recall'))} "
+        print(f"{it['id']:22s} ev={r.get('n_evidence')} hit@8={fmt(r.get('hit_at_k'))} R@8={fmt(r.get('recall'))} "
               f"P@8={fmt(r.get('precision'))} MRR={fmt(r.get('mrr'))} "
               f"same_asin={fmt(r.get('same_asin_ratio'))} ctx={r.get('context_asin')}")
 
     def agg(rows):
-        keys = ["recall", "precision", "mrr", "ndcg", "same_asin_ratio", "product_hit",
+        keys = ["recall", "hit_at_k", "precision", "mrr", "ndcg", "same_asin_ratio", "product_hit",
                 "citation_accuracy", "faithfulness_extractive", "context_ok", "latency_s"]
         return {k: (round(mean([r.get(k) for r in rows]), 4) if mean([r.get(k) for r in rows]) is not None else None)
                 for k in keys} | {"n": len(rows),

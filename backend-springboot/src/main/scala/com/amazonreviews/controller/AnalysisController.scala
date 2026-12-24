@@ -273,15 +273,30 @@ class AnalysisController(hive: HiveService) {
       |FROM product_risk_results ORDER BY CAST(product_risk_score AS DOUBLE) DESC LIMIT 10""".stripMargin))
 
   @GetMapping(Array("/risk/list"))
-  def riskList(@RequestParam(name = "level", required = false) level: String): String = {
-    val cond = Option(level).filter(_.nonEmpty)
-      .map(l => s" WHERE risk_level='${l.replace("'", "")}'").getOrElse("")
+  def riskList(@RequestParam(name = "level", required = false) level: String,
+               @RequestParam(name = "q", required = false) keyword: String,
+               @RequestParam(name = "sort", required = false) sort: String): String = {
+    val conds = scala.collection.mutable.ArrayBuffer.empty[String]
+    Option(level).map(_.trim).filter(_.nonEmpty).foreach { l =>
+      conds += s"risk_level='${l.replace("'", "")}'"
+    }
+    Option(keyword).map(_.trim).filter(_.nonEmpty).foreach { kw =>
+      val k = kw.replace("'", "").replace("%", "").toLowerCase.take(50)
+      conds += s"(LOWER(parent_asin) LIKE '%$k%' OR LOWER(product_title) LIKE '%$k%')"
+    }
+    val where = if (conds.isEmpty) "" else " WHERE " + conds.mkString(" AND ")
+    val order = Option(sort).getOrElse("").trim match {
+      case "reviews" => "CAST(review_count AS INT) DESC"
+      case "low_rating" => "CAST(low_rating_ratio AS DOUBLE) DESC"
+      case "anomaly" => "CAST(anomaly_ratio AS DOUBLE) DESC"
+      case _ => "CAST(product_risk_score AS DOUBLE) DESC"
+    }
     ok(q(
       s"""SELECT parent_asin, product_title, review_count, avg_rating, low_rating_ratio,
          |  anomaly_ratio, duplicate_ratio, user_risk_ratio, burst_score,
          |  ROUND(product_risk_score,4) product_risk_score, risk_level, risk_reason
-         |FROM product_risk_results$cond
-         |ORDER BY CAST(product_risk_score AS DOUBLE) DESC LIMIT 20""".stripMargin))
+         |FROM product_risk_results$where
+         |ORDER BY $order LIMIT 50""".stripMargin))
   }
 
   @GetMapping(Array("/risk/detail"))

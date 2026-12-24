@@ -88,12 +88,12 @@ class OnnxEmbeddingService(modelDir: String, modelFile: String = "model.onnx") e
     else "bge-small-en-v1.5(onnx-fp32)"
 
   private val embedPool = java.util.concurrent.Executors.newFixedThreadPool(
-    Math.min(4, Math.max(2, Runtime.getRuntime.availableProcessors() / 2)))
+    Math.min(8, Math.max(2, Runtime.getRuntime.availableProcessors() / 2)))
 
   override def embed(texts: Seq[String]): Array[Array[Float]] = {
     if (texts.isEmpty) return Array.empty
     // 按长度排序分桶：同批 padding 浪费最小，CPU 吞吐显著提升
-    val batchSize = 48
+    val batchSize = 16
     val indexed = texts.zipWithIndex.sortBy(_._1.length)
     val results = new java.util.concurrent.ConcurrentHashMap[Int, Array[Float]]()
     val batches = indexed.grouped(batchSize).toSeq

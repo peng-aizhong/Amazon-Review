@@ -69,7 +69,7 @@ object RagCorpusBuilder {
     var done = 0
     var lastCommit = 0
     try {
-      rows.grouped(64).foreach { batch =>
+      rows.grouped(256).foreach { batch =>
         val texts = batch.map(productText)
         val vecs = embed.embed(texts.map(_.take(800)))
         batch.zipWithIndex.foreach { case (r, i) =>
@@ -185,7 +185,7 @@ object RagCorpusBuilder {
           val vec = shouldVectorize(r)
           if (vec) buf += r
           else { writer.addDocument(reviewDoc(r, None)); done += 1 }
-          if (buf.size >= 128) flush()
+          if (buf.size >= 256) flush()
           if (done - lastCommit >= 5000) { writer.commit(); lastCommit = done }
           if (done % 50000 < 1) System.err.println(s"[rag] reviews indexed: $done / $total (vec=$vecCount)")
         }
@@ -274,13 +274,19 @@ object RagCorpusBuilder {
     // 商品趋势预测摘要
     try {
       val trend = spark.sql(
-        """SELECT parent_asin, collect_list(concat_ws(':', prediction_type, predicted_value)) AS preds
-          |FROM product_trend_predictions GROUP BY parent_asin""".stripMargin).collect()
+        """SELECT parent_asin, target_month, actual_review_count,
+          |  predicted_persistence, predicted_moving_average, predicted_linear, predicted_random_forest
+          |FROM product_trend_predictions ORDER BY parent_asin, target_month""".stripMargin).collect()
       trend.foreach { r =>
         val asin = str(r, "parent_asin")
-        val preds = seqStr(r, "preds").take(6).mkString("，")
-        docs += ((s"trend:$asin", asin,
-          s"商品编号：$asin\n分析类型：评论趋势预测\n未来趋势：$preds"))
+        val month = str(r, "target_month")
+        val text =
+          s"""商品编号：$asin
+             |分析类型：评论趋势预测
+             |预测月份：$month
+             |实际评论数：${str(r, "actual_review_count")}
+             |预测评论数（持续/移动平均/线性回归/随机森林）：${str(r, "predicted_persistence")} / ${str(r, "predicted_moving_average")} / ${str(r, "predicted_linear")} / ${str(r, "predicted_random_forest")}""".stripMargin
+        docs += ((s"trend:$asin:$month", asin, text))
       }
     } catch { case e: Throwable => System.err.println(s"[rag] trend skip: ${e.getMessage}") }
 
@@ -288,8 +294,9 @@ object RagCorpusBuilder {
 
     val embedSvc = embed
     val writer = newWriter("analysis")
+    var done = 0
     try {
-      docs.grouped(64).foreach { batch =>
+      docs.grouped(256).foreach { batch =>
         val vecs = embedSvc.embed(batch.map(_._3).toSeq)
         batch.zip(vecs).foreach { case ((id, asin, text), vec) =>
           val doc = new Document()
@@ -300,6 +307,8 @@ object RagCorpusBuilder {
           doc.add(new KnnFloatVectorField("vec", vec, VectorSimilarityFunction.COSINE))
           writer.addDocument(doc)
         }
+        done += batch.size
+        if (done % 4096 < 256) System.err.println(s"[rag] analysis indexed: $done / ${docs.size}")
       }
       writer.commit()
     } finally writer.close()

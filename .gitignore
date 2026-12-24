@@ -47,3 +47,9 @@ models/
 # RAG 评测集与结果（小文件，可复现）
 !experiments/rag_eval/*.jsonl
 !experiments/rag_eval/*.json
+
+# ===== 本机下载的工具与安装包（体积大，勿提交） =====
+tools/
+downloads/
+*.tgz
+*.zip

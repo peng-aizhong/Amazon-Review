@@ -14,6 +14,12 @@
         <span class="sug-title">{{ p.product_title }}</span>
       </div>
     </div>
+    <div class="quick-row" v-if="quickPicks.length">
+      <span class="dim">快速查看：</span>
+      <span v-for="p in quickPicks" :key="p.parent_asin" class="chip" @click="loadByAsin(p.parent_asin)">
+        {{ (p.product_title || p.parent_asin).slice(0, 28) }}
+      </span>
+    </div>
     <p class="err" v-if="error">{{ error }}</p>
     <p class="dim" v-if="!data && !error">输入商品名称或 ASIN 后回车查询，可查看该商品的基础信息、风险指标、聚类归属、评分分布、月度趋势和代表评论。也可以在风险列表页点击商品名称直接进入。</p>
 
@@ -97,6 +103,7 @@ import { riskText } from '../labels.js'
 const route = useRoute(); const router = useRouter()
 const keyword = ref('')
 const suggestions = ref([])
+const quickPicks = ref([])
 const data = ref(null)
 const error = ref('')
 const ratingRef = ref(null); const trendRef = ref(null)
@@ -105,6 +112,7 @@ let timer = null
 
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(4) : '-' }
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+const arr = (d) => Array.isArray(d) ? d : []
 
 function dispose() { charts.forEach(c => { try { c.dispose() } catch (e) { /* ignore */ } }); charts = [] }
 
@@ -190,9 +198,24 @@ watch(() => route.query.asin, (v) => {
   if (v && String(v).toUpperCase() !== (data.value && data.value.asin)) loadByAsin(String(v).toUpperCase())
 })
 
-onMounted(() => {
+onMounted(async () => {
   const asin = route.query.asin
-  if (asin) loadByAsin(String(asin).toUpperCase())
+  if (asin) { loadByAsin(String(asin).toUpperCase()); return }
+  try {
+    const [top, risk] = await Promise.all([
+      api.statsTopProducts().catch(() => []),
+      api.riskTop().catch(() => [])
+    ])
+    const list = []; const seen = new Set()
+    const push = (r) => {
+      const a = r && r.parent_asin
+      if (a && !seen.has(a)) { seen.add(a); list.push({ parent_asin: a, product_title: r.product_title || a }) }
+    }
+    arr(top).slice(0, 4).forEach(push)
+    arr(risk).slice(0, 4).forEach(push)
+    quickPicks.value = list.slice(0, 6)
+    if (list.length) await loadByAsin(list[0].parent_asin)
+  } catch (e) { error.value = e.message || String(e) }
 })
 </script>
 
@@ -219,4 +242,7 @@ onMounted(() => {
 .small { font-size: 12px; }
 .err { color: #b91c1c; }
 @media (max-width: 900px) { .row2 { grid-template-columns: 1fr; } .meta-grid { grid-template-columns: 1fr 1fr; } }
+.quick-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 4px; }
+.chip { padding: 4px 10px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; cursor: pointer; color: #57606a; background: #fff; }
+.chip:hover { background: #f6f8fa; }
 </style>

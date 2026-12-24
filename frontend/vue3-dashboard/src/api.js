@@ -21,6 +21,8 @@ export default {
   jobStatus: () => get('/jobs/status'),
   // 真实数据
   overview: () => get('/data/overview'),
+  compare: (asin1, asin2) => get('/data/compare', { asin1, asin2 }),
+  searchProducts: (q, limit = 8) => get('/products/search', { q, limit }),
   statsRating: () => get('/data/stats/rating'),
   statsText: () => get('/data/stats/text'),
   statsTextByRating: () => get('/data/stats/text-by-rating'),

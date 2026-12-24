@@ -297,12 +297,17 @@ class AnalysisController(hive: HiveService) {
   // ---------- 实验八 实时预警 ----------
   @GetMapping(Array("/alerts"))
   def alerts(): String = {
-    val path = sys.props.get("flink.alerts.path")
+    // 路径解析优先级：显式配置 → AMAZON_OUTPUT_DIR → 本机默认落盘目录（回放产物在 model_output）
+    val explicit = sys.props.get("flink.alerts.path")
       .orElse(sys.env.get("FLINK_ALERTS_PATH"))
-      .getOrElse {
-        val outputDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR", "/analysis/output")
-        s"$outputDir/flink_alerts.jsonl"
-      }
+      .orElse(sys.env.get("AMAZON_OUTPUT_DIR").map(d => s"$d/flink_alerts.jsonl"))
+    val path = explicit.filter(p => new java.io.File(p).exists).getOrElse {
+      val defaults = Seq(
+        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl",
+        "D:\\AmazonReviews\\data\\analysis\\output\\flink_alerts.jsonl")
+      defaults.find(p => new java.io.File(p).exists)
+        .getOrElse(explicit.getOrElse(defaults.head))
+    }
     val lines =
       try {
         val src = scala.io.Source.fromFile(path, "UTF-8")

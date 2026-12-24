@@ -16,10 +16,15 @@ import org.apache.spark.sql.functions._
 object AlertIngestJob {
 
   def run(spark: SparkSession): String = {
-    val outputDir = sys.env.getOrElse("AMAZON_OUTPUT_DIR",
-      "D:\\AmazonReviews\\data\\analysis\\output")
-    val path = sys.env.get("FLINK_ALERTS_PATH")
-      .getOrElse(Paths.get(outputDir, "flink_alerts.jsonl").toString)
+    val envPath = sys.env.get("FLINK_ALERTS_PATH")
+      .orElse(sys.env.get("AMAZON_OUTPUT_DIR").map(d => Paths.get(d, "flink_alerts.jsonl").toString))
+    val path = envPath.filter(p => Files.exists(Paths.get(p))).getOrElse {
+      val defaults = Seq(
+        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl",
+        "D:\\AmazonReviews\\data\\analysis\\output\\flink_alerts.jsonl")
+      defaults.find(p => Files.exists(Paths.get(p)))
+        .getOrElse(envPath.getOrElse(defaults.head))
+    }
     val p = Paths.get(path)
     if (!Files.exists(p)) return s"flink_alerts.jsonl not found: $path"
 

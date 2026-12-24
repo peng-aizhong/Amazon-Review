@@ -40,7 +40,6 @@ const routes = [
   { path: '/duplicate', meta: { title: '近重复评论', icon: '⧉' } },
   { path: '/users', meta: { title: '用户异常行为', icon: '◉' } },
   { path: '/graph', meta: { title: '用户—商品关系图', icon: '◎' } },
-  { path: '/graphsage', meta: { title: 'GraphSAGE 图分析', icon: '⬡' } },
   { path: '/risk', meta: { title: '商品风险评估', icon: '▲' } },
   { path: '/clusters', meta: { title: '商品 KMeans 分群', icon: '◫' } },
   { path: '/explainability', meta: { title: '模型可解释性', icon: '⌕' } },

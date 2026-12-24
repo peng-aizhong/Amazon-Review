@@ -1,0 +1,16 @@
+{
+  "protocol": "same test edges & split as graphsage.py",
+  "n_test": 49403,
+  "uniform_negatives": {
+    "popularity_baseline": 0.9162,
+    "graphsage_embeddings": 0.4556
+  },
+  "popularity_matched_negatives": {
+    "popularity_baseline": 0.5011,
+    "graphsage_embeddings": 0.4927
+  },
+  "note": "graphsage_embeddings 使用 data/model_output/user_embeddings.csv（较早单次导出，商品表示=训练邻居用户嵌入均值近似 SAGE-mean）；与 3-seed 均值 0.7652 略有差异属正常。uniform 协议下 popularity 基线 0.9162 显著高于 GraphSAGE；popularity-matched 协议下看 GraphSAGE 是否仍高于 0.5。",
+  "valid": false,
+  "invalid_reason": "data/model_output/user_embeddings.csv 是较早一次导出的嵌入，与当前 3-seed 模型（test AUC 0.7652）不一致（本脚本重算 uniform 仅 0.4556 ≠ 0.7652），且商品表示用邻居均值近似。因此 popularity-matched 协议下 GraphSAGE 数字不可用于结论；需用 graphsage.py 最新训练导出后重跑本脚本。",
+  "reliable_conclusion": "uniform 负采样协议下，商品流行度基线 AUC=0.9162 显著高于 GraphSAGE 报告的 0.7652（该点由 graphsage_baseline.py 独立确认）；说明该协议下 AUC 主要反映流行度偏差。"
+}

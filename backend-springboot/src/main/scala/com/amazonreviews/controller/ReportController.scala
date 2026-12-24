@@ -202,4 +202,74 @@ class ReportController(hive: HiveService) {
       .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"amazon_reviews_analysis_report.md\"")
       .body(md)
   }
+
+  private def csvField(value: String): String = {
+    val v = Option(value).getOrElse("")
+    if (v.contains(",") || v.contains("\"") || v.contains("\n") || v.contains("\r"))
+      "\"" + v.replace("\"", "\"\"") + "\""
+    else v
+  }
+
+  private def csvResponse(content: String, filename: String): ResponseEntity[String] = {
+    // \uFEFF 是 UTF-8 BOM，避免 Excel 打开中文乱码
+    ResponseEntity.ok()
+      .header(HttpHeaders.CONTENT_TYPE, "text/csv; charset=UTF-8")
+      .header(HttpHeaders.CONTENT_DISPOSITION, s"attachment; filename=\"$filename\"")
+      .body("\uFEFF" + content)
+  }
+
+  private def buildCsv(headers: Seq[String], rows: Seq[Map[String, String]]): String = {
+    val sb = new StringBuilder
+    sb.append(headers.map(csvField).mkString(",")).append("\r\n")
+    rows.foreach { r =>
+      sb.append(headers.map(h => csvField(r.getOrElse(h, ""))).mkString(",")).append("\r\n")
+    }
+    sb.toString()
+  }
+
+  /** 导出商品风险列表 CSV（最多 1000 条，按风险分降序） */
+  @GetMapping(Array("/risk.csv"))
+  def riskCsv(@RequestParam(name = "level", required = false) level: String): ResponseEntity[String] = {
+    val lv = Option(level).getOrElse("").trim.toLowerCase
+    val safeLv = if (Set("high", "medium", "low").contains(lv)) lv else ""
+    val cond = if (safeLv.nonEmpty) s" WHERE risk_level='$safeLv'" else ""
+    val headers = Seq("parent_asin", "product_title", "risk_level", "product_risk_score",
+      "review_count", "avg_rating", "low_rating_ratio", "anomaly_ratio", "duplicate_ratio",
+      "user_risk_ratio", "burst_score", "risk_reason")
+    val rows = q(
+      s"""SELECT ${headers.mkString(", ")}
+         |FROM product_risk_results$cond
+         |ORDER BY CAST(product_risk_score AS DOUBLE) DESC LIMIT 1000""".stripMargin)
+    val suffix = if (safeLv.nonEmpty) "_" + safeLv else ""
+    csvResponse(buildCsv(headers, rows), s"risk_products$suffix.csv")
+  }
+
+  /** 导出异常评论列表 CSV（最多 1000 条，按异常分降序） */
+  @GetMapping(Array("/anomaly.csv"))
+  def anomalyCsv(@RequestParam(name = "level", required = false) level: String): ResponseEntity[String] = {
+    val lv = Option(level).getOrElse("").trim.toLowerCase
+    val safeLv = if (Set("high", "medium", "low", "normal").contains(lv)) lv else ""
+    val cond = if (safeLv.nonEmpty) s" WHERE a.anomaly_level='$safeLv'" else ""
+    val headers = Seq("review_id", "parent_asin", "product_title", "user_id", "rating", "review_date",
+      "anomaly_score", "anomaly_level", "anomaly_reason")
+    val rows = q(
+      s"""SELECT a.review_id, a.parent_asin, COALESCE(p.title, a.parent_asin) AS product_title,
+         |  a.user_id, a.rating, a.review_date, a.anomaly_score, a.anomaly_level, a.anomaly_reason
+         |FROM review_anomaly_results a LEFT JOIN products p ON a.parent_asin = p.parent_asin
+         |$cond ORDER BY CAST(a.anomaly_score AS DOUBLE) DESC LIMIT 1000""".stripMargin)
+    val suffix = if (safeLv.nonEmpty) "_" + safeLv else ""
+    csvResponse(buildCsv(headers, rows), s"anomaly_reviews$suffix.csv")
+  }
+
+  /** 导出近重复评论对 CSV（最多 1000 条，按相似度降序） */
+  @GetMapping(Array("/duplicates.csv"))
+  def duplicateCsv(): ResponseEntity[String] = {
+    val headers = Seq("similarity_method", "similarity", "parent_asin_1", "parent_asin_2",
+      "user_id_1", "user_id_2", "timestamp_1", "timestamp_2", "text_1", "text_2")
+    val rows = q(
+      s"""SELECT similarity_method, similarity, parent_asin_1, parent_asin_2,
+         |  user_id_1, user_id_2, timestamp_1, timestamp_2, LEFT(text_1, 200) AS text_1, LEFT(text_2, 200) AS text_2
+         |FROM duplicate_review_pairs ORDER BY CAST(similarity AS DOUBLE) DESC LIMIT 1000""".stripMargin)
+    csvResponse(buildCsv(headers, rows), "duplicate_review_pairs.csv")
+  }
 }

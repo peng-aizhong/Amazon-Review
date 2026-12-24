@@ -16,6 +16,7 @@ import HiveSql from './views/HiveSql.vue'
 import RagChat from './views/RagChat.vue'
 import Agent from './views/Agent.vue'
 import Compare from './views/Compare.vue'
+import ProductDetail from './views/ProductDetail.vue'
 
 const routes = [
   { path: '/', component: Overview, meta: { title: '系统总览', icon: '◈' } },
@@ -33,6 +34,7 @@ const routes = [
   { path: '/rag', component: RagChat, meta: { title: 'RAG 智能问答', icon: '✦' } },
   { path: '/agent', component: Agent, meta: { title: '智能体 Agent', icon: '⟡' } },
   { path: '/compare', component: Compare, meta: { title: '商品对比分析', icon: '⇄' } },
+  { path: '/product', component: ProductDetail, meta: { title: '商品详情分析', icon: '◍' } },
   { path: '/jobs', component: Jobs, meta: { title: '实验任务', icon: '▶' } },
   { path: '/sql', component: HiveSql, meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]

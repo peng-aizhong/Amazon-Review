@@ -22,6 +22,7 @@ export default {
   // 真实数据
   overview: () => get('/data/overview'),
   compare: (asin1, asin2) => get('/data/compare', { asin1, asin2 }),
+  productDetail: (asin) => get('/data/product/detail', { asin }),
   searchProducts: (q, limit = 8) => get('/products/search', { q, limit }),
   statsRating: () => get('/data/stats/rating'),
   statsText: () => get('/data/stats/text'),

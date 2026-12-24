@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>商品风险评估</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>商品风险评估</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         :href="'/api/report/risk.csv' + (level ? '?level=' + level : '')">导出筛选 CSV</a>
+    </div>
     <div class="row">
       <div class="panel"><h3>风险等级分布</h3><div ref="pieRef" class="chart"></div></div>
       <div class="panel"><h3>风险 Top10 商品</h3><div ref="barRef" class="chart2"></div></div>
@@ -19,7 +23,7 @@
         </tr></thead>
         <tbody>
           <tr v-for="(r, i) in items" :key="i">
-            <td><span class="pname" :title="r.product_title">{{ r.product_title || r.parent_asin }}</span></td>
+            <td><router-link class="pname" style="color:inherit;text-decoration:none" :title="r.product_title" :to="{ path: '/product', query: { asin: r.parent_asin } }">{{ r.product_title || r.parent_asin }}</router-link></td>
             <td>{{ fmt(r.product_risk_score) }}</td>
             <td><span class="tag" :class="r.risk_level">{{ riskText(r.risk_level) }}</span></td>
             <td>{{ r.review_count }}</td>

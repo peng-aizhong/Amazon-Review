@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>评论异常检测</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>评论异常检测</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         :href="'/api/report/anomaly.csv' + (level ? '?level=' + level : '')">导出异常 CSV</a>
+    </div>
     <div class="row">
       <div class="panel"><h3>异常等级分布</h3><div ref="distRef" class="chart"></div></div>
       <div class="panel"><h3>异常原因 Top</h3><div ref="reasonRef" class="chart"></div></div>
@@ -18,7 +22,7 @@
         </tr></thead>
         <tbody>
           <tr v-for="(r, i) in items" :key="i">
-            <td><span class="pname" :title="r.product_title">{{ r.product_title || r.parent_asin }}</span></td>
+            <td><router-link class="pname" style="color:inherit;text-decoration:none" :title="r.product_title" :to="{ path: '/product', query: { asin: r.parent_asin } }">{{ r.product_title || r.parent_asin }}</router-link></td>
             <td class="mono">{{ r.user_label || r.user_id }}</td>
             <td>{{ r.rating }}</td>
             <td>{{ r.review_date }}</td>

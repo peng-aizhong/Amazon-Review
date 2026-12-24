@@ -44,19 +44,31 @@ object JobUtils {
   def log(msg: String): Unit = println(s"[job] ${Instant.now()} $msg")
 
   /**
-   * 统一 review_id：
-   *  - 若采集阶段已持久化 review_id 列则直接使用；
-   *  - 否则由 user_id+parent_asin+timestamp+内容哈希+运行内序号确定性生成。
-   * 所有实验共用此入口，保证跨任务 ID 一致。
+   * 统一 review_id（全局规则见 util.ReviewId）：
+   *   sha256(user_id || parent_asin || timestamp || title || text)
+   *  - 数据已持久化 review_id 列（采集/回填）→ 直接使用，仅对空值按同一公式回填；
+   *  - 列缺失 → 用同一公式确定性派生（不再使用运行内单调序号，跨作业可复现）。
+   * RAG 评论索引（RagCorpusBuilder）使用完全相同的 ID，证据可回查异常/重复/风险结果。
    */
   def ensureReviewId(df: DataFrame): DataFrame = {
-    if (df.columns.contains("review_id")) df
-    else {
-      import org.apache.spark.sql.functions._
-      df.withColumn("_rn", monotonically_increasing_id())
-        .withColumn("review_id", sha2(concat_ws("||",
-          col("user_id"), col("parent_asin"), col("timestamp"), col("_rn")), 256))
-        .drop("_rn")
+    import org.apache.spark.sql.functions._
+    val hasTitle = df.columns.contains("title")
+    val hasText = df.columns.contains("text")
+    val titleCol = if (hasTitle) coalesce(col("title"), lit("")) else lit("")
+    val textCol = if (hasText) coalesce(col("text"), lit("")) else lit("")
+    val fallback =
+      sha2(concat_ws("||",
+        coalesce(col("user_id"), lit("")),
+        coalesce(col("parent_asin"), lit("")),
+        coalesce(col("timestamp").cast("string"), lit("")),
+        titleCol,
+        textCol), 256)
+    if (df.columns.contains("review_id")) {
+      df.withColumn("review_id",
+        when(col("review_id").isNull || col("review_id") === "", fallback)
+          .otherwise(col("review_id")))
+    } else {
+      df.withColumn("review_id", fallback)
     }
   }
 }

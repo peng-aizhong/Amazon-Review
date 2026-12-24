@@ -42,7 +42,9 @@ class JobsController(spark: SparkSession) {
     "explainability" -> ModelExplainabilityJob.run,
     "rag_build" -> com.amazonreviews.rag.RagCorpusBuilder.run,
     // Mac 演示环境限制 Driver 堆内存，回放 5 万条历史评论即可验证完整链路。
-    "replay" -> { s => ReplayProducer.run(s, 1000, 50000) }
+    "replay" -> { s => ReplayProducer.run(s, 1000, 50000) },
+    // Flink 告警 JSONL → Parquet/Hive 表 flink_alerts（去重后持久化）
+    "alert_ingest" -> AlertIngestJob.run
   )
 
   @PostMapping(Array("/run"))

@@ -54,7 +54,9 @@
       <div class="panel" v-if="result.products && result.products.length">
         <h3>检索到的商品信息</h3>
         <div class="prod-card" v-for="(p, i) in result.products" :key="i">
-          <img v-if="primaryImage(p)" :src="primaryImage(p)" class="prod-img" :alt="p.title" />
+          <img v-if="primaryImage(p) && !imgFailed[p.asin]" :src="primaryImage(p)" class="prod-img"
+               :alt="p.title" @error="imgFailed[p.asin] = true" />
+          <div v-else class="prod-img prod-img-placeholder">暂无图片</div>
           <div class="prod-info">
             <div class="prod-title">{{ p.title || p.asin }}</div>
             <div class="dim mono">ASIN：{{ p.asin }}</div>
@@ -105,6 +107,7 @@ const loading = ref(false)
 const error = ref('')
 const result = ref(null)
 const status = ref(null)
+const imgFailed = ref({})
 
 // 多轮会话：记住上文商品，"这款商品"自动指代
 const sessionId = 's-' + Math.random().toString(36).slice(2, 10)
@@ -198,6 +201,7 @@ onMounted(async () => {
 .answer { white-space: pre-wrap; line-height: 1.8; font-size: 14px; background: #f6f8fa; border-radius: 8px; padding: 14px 16px; margin: 8px 0; }
 .prod-card { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border, #d0d7de); }
 .prod-img { width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--border, #d0d7de); border-radius: 8px; background: #fff; }
+.prod-img-placeholder { display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 12px; background: #f1f5f9; }
 .prod-info { display: flex; flex-direction: column; gap: 6px; }
 .prod-title { font-weight: 600; }
 .evidence-text { white-space: pre-wrap; line-height: 1.6; }

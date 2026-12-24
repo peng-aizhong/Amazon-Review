@@ -83,7 +83,9 @@ class OnnxEmbeddingService(modelDir: String, modelFile: String = "model.onnx") e
     if (shape.length >= 2) shape(shape.length - 1).toInt else 384
   }
 
-  override def modelName: String = "bge-small-en-v1.5(onnx)"
+  override def modelName: String =
+    if (modelFile.toLowerCase.contains("int8")) "bge-small-en-v1.5(onnx-int8)"
+    else "bge-small-en-v1.5(onnx-fp32)"
 
   private val embedPool = java.util.concurrent.Executors.newFixedThreadPool(
     Math.min(4, Math.max(2, Runtime.getRuntime.availableProcessors() / 2)))

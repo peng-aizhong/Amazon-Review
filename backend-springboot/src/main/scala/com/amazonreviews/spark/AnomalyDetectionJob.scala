@@ -140,18 +140,21 @@ object AnomalyDetectionJob {
       col("parent_asin"), col("review_count").as("product_review_count"))
       .dropDuplicates(Seq("parent_asin"))
 
-    val feats = reviews.as("r")
+    // 先显式挑选 r/t 两侧列（两表都有 user_id/parent_asin/timestamp，按 review_id join 后须加前缀）
+    val joined = reviews.as("r")
       .join(textFeat.as("t"), joinKeys)
-      .join(userFeat, Seq("user_id"))
-      .join(prodFeat, Seq("parent_asin"))
       .select(
-        col("review_id"),
-        col("user_id"), col("parent_asin"), col("rating"), col("review_date"),
-        col("timestamp"), col("text"), col("title"),
-        col("text_length").cast("double"), col("title_length").cast("double"),
-        col("exclamation_count").cast("double"), col("question_count").cast("double"),
-        col("uppercase_ratio").cast("double"), col("helpful_vote").cast("double"),
-        col("user_review_count").cast("double"), col("product_review_count").cast("double"))
+        col("r.review_id"), col("r.user_id"), col("r.parent_asin"), col("r.rating"),
+        col("r.review_date"), col("r.timestamp"), col("r.text"), col("r.title"),
+        col("t.text_length").cast("double").as("text_length"),
+        col("t.title_length").cast("double").as("title_length"),
+        col("t.exclamation_count").cast("double").as("exclamation_count"),
+        col("t.question_count").cast("double").as("question_count"),
+        col("t.uppercase_ratio").cast("double").as("uppercase_ratio"),
+        col("r.helpful_vote").cast("double").as("helpful_vote"))
+    val feats = joined
+      .join(userFeat.select(col("user_id"), col("user_review_count").cast("double")), Seq("user_id"))
+      .join(prodFeat.select(col("parent_asin"), col("product_review_count").cast("double")), Seq("parent_asin"))
       .na.fill(0.0)
 
     // ---------- Z-Score ----------

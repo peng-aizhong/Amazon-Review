@@ -73,7 +73,8 @@ class HybridRetriever {
       queryVec: Array[Float],
       asinFilter: String = "",
       lowRatingOnly: Boolean = false,
-      topK: Int = 10
+      topK: Int = 10,
+      mode: String = "rrf"
   ): Seq[Hit] = {
     val h = holder(collection).getOrElse(return Nil)
 
@@ -107,41 +108,54 @@ class HybridRetriever {
           .map(sd => docId(h, sd.doc) -> sd.score).toMap
       } catch { case _: Throwable => Map.empty }
 
-    // ---- 向量路 ----
+    // ---- 向量路（过滤条件下推 Lucene KNN，避免"先检索再过滤"导致证据不足）----
     val vecHits: Map[String, Float] =
       if (queryVec == null || queryVec.isEmpty) Map.empty
       else {
         try {
-          val knnQ = new KnnFloatVectorQuery("vec", queryVec, topK * 4)
-          var sds = h.searcher.search(knnQ, topK * 4).scoreDocs
-          if (asinFilter.nonEmpty || lowRatingOnly) {
-            sds = sds.filter { sd =>
-              val d = h.searcher.storedFields().document(sd.doc)
-              val asinOk = asinFilter.isEmpty || d.get("asin") == asinFilter
-              val ratingOk = !lowRatingOnly || {
-                val r = scala.util.Try(d.get("rating").toDouble).getOrElse(0.0)
-                r <= 2.5
-              }
-              asinOk && ratingOk
+          val k = math.max(topK * 8, 40)
+          val filterClauses = scala.collection.mutable.ArrayBuffer[Query]()
+          if (asinFilter.nonEmpty)
+            filterClauses += new TermQuery(new Term("asin", asinFilter))
+          if (lowRatingOnly)
+            filterClauses += IntPoint.newRangeQuery("rating_i", 1, 2)
+          val filterQ: Query =
+            if (filterClauses.isEmpty) null
+            else if (filterClauses.size == 1) filterClauses.head
+            else {
+              val fb = new BooleanQuery.Builder()
+              filterClauses.foreach(c => fb.add(c, BooleanClause.Occur.FILTER))
+              fb.build()
             }
-          }
-          sds.map(sd => docId(h, sd.doc) -> sd.score).toMap
+          val knnQ: Query =
+            if (filterQ == null) new KnnFloatVectorQuery("vec", queryVec, k)
+            else new KnnFloatVectorQuery("vec", queryVec, k, filterQ)
+          h.searcher.search(knnQ, k).scoreDocs
+            .map(sd => docId(h, sd.doc) -> sd.score).toMap
         } catch { case _: Throwable => Map.empty }
       }
 
-    // ---- RRF 融合 ----
-    val k = 60.0
-    val allIds = (bm25Hits.keySet ++ vecHits.keySet).toSeq
-    val bm25Rank = bm25Hits.toSeq.sortBy(-_._2).map(_._1).zipWithIndex.toMap
-    val vecRank = vecHits.toSeq.sortBy(-_._2).map(_._1).zipWithIndex.toMap
-    val fused = allIds.map { id =>
-      val s = (if (bm25Rank.contains(id)) 1.0 / (k + bm25Rank(id) + 1) else 0.0) +
-              (if (vecRank.contains(id)) 1.0 / (k + vecRank(id) + 1) else 0.0)
-      id -> s
-    }.sortBy(-_._2).take(topK)
+    // ---- 排序模式：bm25 / vec / rrf（默认）/ rrf_rerank ----
+    val rrfK = 60.0
+    val poolSize = if (mode == "rrf_rerank") math.max(topK * 3, 24) else topK
+    val candidates: Seq[(String, Double)] =
+      if (mode == "bm25")
+        bm25Hits.toSeq.sortBy(-_._2).take(topK).map(x => x._1 -> x._2.toDouble)
+      else if (mode == "vec")
+        vecHits.toSeq.sortBy(-_._2).take(topK).map(x => x._1 -> x._2.toDouble)
+      else {
+        val allIds = (bm25Hits.keySet ++ vecHits.keySet).toSeq
+        val bm25Rank = bm25Hits.toSeq.sortBy(-_._2).map(_._1).zipWithIndex.toMap
+        val vecRank = vecHits.toSeq.sortBy(-_._2).map(_._1).zipWithIndex.toMap
+        allIds.map { id =>
+          val s = (if (bm25Rank.contains(id)) 1.0 / (rrfK + bm25Rank(id) + 1) else 0.0) +
+                  (if (vecRank.contains(id)) 1.0 / (rrfK + vecRank(id) + 1) else 0.0)
+          id -> s
+        }.sortBy(-_._2).take(poolSize)
+      }
 
     // ---- 取回文档 ----
-    val hits = fused.flatMap { case (id, rrf) =>
+    val hits0: Seq[Hit] = candidates.flatMap { case (id, rrf) =>
       val term = new Term("id", id)
       val sd = h.searcher.search(new TermQuery(term), 1).scoreDocs.headOption
       sd.map { s =>
@@ -163,6 +177,14 @@ class HybridRetriever {
         )
       }
     }
+
+    // ---- 交叉编码器重排（可选）：对 RRF 候选池逐对打分后取 topK ----
+    val hits: Seq[Hit] =
+      if (mode == "rrf_rerank" && hits0.nonEmpty) {
+        val docTexts = hits0.map(h => s"${h.title} ${h.body}".trim.take(600))
+        val rs = Reranker.scoreBatch(queryText, docTexts)
+        hits0.zip(rs).sortBy { case (_, sc) => -sc }.map(_._1).take(topK)
+      } else hits0
 
     // ASIN 精确回退：关键词未命中时仍返回该商品/该商品评论（按有用票数排序）
     if (hits.isEmpty && asinFilter.nonEmpty) {

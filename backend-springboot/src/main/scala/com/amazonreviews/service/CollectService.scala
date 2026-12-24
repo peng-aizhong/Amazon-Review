@@ -7,6 +7,7 @@ import java.nio.file.{Files, Path, Paths, StandardOpenOption}
 import java.security.MessageDigest
 import java.time.{Duration, Instant, LocalDate, ZoneOffset}
 
+import com.amazonreviews.util.ReviewId
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import org.apache.spark.sql.types._
 import org.apache.spark.sql.{Row, SaveMode, SparkSession}
@@ -255,14 +256,15 @@ class CollectService(spark: SparkSession) {
       val userProduct = mutable.Map.empty[(String, String), Int]
       var actualReviews = 0
 
-      // 稳定 review_id：内容哈希 + 冲突消歧序号（同哈希第 2 条起追加 _2/_3），
-      // 持久化到 reviews / review_text_features，下游统一引用。
+      // 稳定 review_id（全局唯一规则，见 util.ReviewId）：
+      //   sha256(user_id||parent_asin||timestamp||title||text)，相同内容第 2 条起追加 _2/_3
+      // 持久化到 reviews_clean / review_text_features，所有下游模块统一读取。
       val idSeen = mutable.Map.empty[String, Int]
-      def makeReviewId(userId: String, parent: String, ts: Long, textSha1: String): String = {
-        val base = sha1Hex(s"$userId||$parent||$ts||$textSha1")
+      def makeReviewId(userId: String, parent: String, ts: Long, title: String, text: String): String = {
+        val base = ReviewId.base(userId, parent, ts.toString, title, text)
         val n = idSeen.getOrElseUpdate(base, 0) + 1
         idSeen(base) = n
-        if (n == 1) base else s"${base}_$n"
+        ReviewId.withSeq(base, n)
       }
 
       def flush(): Unit = {
@@ -289,7 +291,7 @@ class CollectService(spark: SparkSession) {
           rawOut.write("\n")
 
           val textSha1 = sha1Hex(text)
-          val rid = makeReviewId(userId, parent, ts, textSha1)
+          val rid = makeReviewId(userId, parent, ts, title, text)
 
           reviewRows += Row(rid, rating, title, text, asin, parent, userId, ts, date, helpful, verified)
           textRows += {

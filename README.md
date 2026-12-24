@@ -8,7 +8,9 @@
 
 ## Docker 快速启动（Mac/Linux）
 
-前提：Docker Engine 可用，已安装 Colima 或 Docker Desktop；准备本项目使用的 `../data/collect/processed` 数据目录。
+前提：Docker Engine 可用，已安装 Colima 或 Docker Desktop；准备本项目使用的 `data/collect/processed` 数据目录
+（含 `review_id` 回填后的 `reviews_clean.parquet` 与 `product_images.parquet`）。
+`compose.yaml` 已挂载：`processed -> /app/data`、`data/rag_index -> /rag/index`、`models -> /rag/model`。
 
 ```bash
 cd amazon-review-deploy
@@ -45,6 +47,10 @@ cp .env.example .env       # 可选：配置外部 LLM_API_KEY
 - 趋势预测目标是月度评论量，不是销量。
 - LLM 风险解释只能使用检索到的风险字段和原始评论；未配置密钥时使用抽取式证据摘要。
 - 当前自动化覆盖以 Docker 构建和 API 冒烟测试为主，尚缺少完整单元测试与大数据集群性能测试。
+- RAG 语义向量只覆盖 24.4% 的高价值评论（其余仅 BM25 关键词检索）；40 万条长尾评论无向量。
+- GraphSAGE 链路预测 AUC（0.7652）**低于**同一协议下的商品流行度基线（0.9162）——均匀负采样使"流行商品更容易被命中"，该 AUC 不能说明 GraphSAGE 学到了超出流行度的结构信息。
+- RAG 评测集是规则弱标注（27 条），非人工逐条标注；检索指标只能作为相对参考。
+- 商品风险评估六维加权权重为主观设定，未做真实故障标签校验。
 
 | 模块 | 内容 |
 |------|------|
@@ -211,11 +217,16 @@ curl http://localhost:8085/api/jobs/status
 | 索引 | 内容 | 规模 |
 |------|------|------|
 | products | 商品知识文档（标题/类别/评分/价格/特点/描述） | 21,164 |
-| reviews | 评论知识文档（一条评论一个文档，保留全部元数据） | 500,000 |
+| reviews | 评论知识文档（一条评论一个文档，保留全部元数据）；**BM25 覆盖 499,950 条，语义向量仅覆盖其中 122,124 条（24.4%）** | 499,950 |
 | analysis | 分析结果报告（风险评估、趋势预测） | 依分析结果 |
 
-**技术栈**：Scala + Lucene 9（BM25 + HNSW 向量检索）+ ONNX Runtime（bge-small-en-v1.5，384 维）。
+**技术栈**：Scala + Lucene 9（BM25 + HNSW 向量检索）+ ONNX Runtime（bge-small-en-v1.5，384 维，int8 量化）。
 向量库不依赖 Docker/Qdrant，Lucene 原生 HNSW 与 Spring Boot 同进程部署。
+
+**向量化策略（如实披露）**：50 万条评论全部进入 BM25 全文索引；语义向量只对"高价值证据"
+生成（`helpful_vote >= 3` 或低分长评 `rating<=2 且长度>=150` 或长文 `长度>=400`），
+合计 **122,124 条（24.4%）**。`GET /api/rag/status` 的 `review_vector_coverage` 返回实际计数；
+若 ONNX 模型缺失会降级为 `hash-bag-fallback`（`embedding_is_onnx=false`），此时不是真正的语义向量。
 
 **使用步骤**：
 
@@ -223,7 +234,7 @@ curl http://localhost:8085/api/jobs/status
 # 1) 准备 Embedding 模型（已下载到 models/，缺失时自动降级为哈希词袋）
 #    models/bge-small-en-v1.5/{model.onnx, vocab.txt}
 
-# 2) 构建知识库（首次约 20~40 分钟，50 万评论 CPU 向量化；异步执行）
+# 2) 构建知识库（首次约 2~3 小时（8 核 CPU）：全量 BM25 + 12 万条高价值评论语义向量；异步执行）
 curl -X POST "http://localhost:8085/api/jobs/run?job=rag_build"
 
 # 3) 查看索引进度
@@ -245,6 +256,46 @@ export LLM_API_KEY=sk-xxx
 export LLM_API_BASE=https://api.deepseek.com/v1   # 默认
 export LLM_MODEL=deepseek-chat
 ```
+
+### 统一 review_id（跨模块关联基础）
+
+全项目唯一 ID 规则（`com.amazonreviews.util.ReviewId`）：
+
+```
+review_id = sha256_hex(user_id || parent_asin || timestamp || title || text)
+完全相同内容的重复记录按数据顺序追加 _2、_3 …（冲突消歧）
+```
+
+- 采集阶段（`CollectService`）生成并持久化到 `reviews_clean.review_id` / `review_text_features.review_id`；
+- 已有 50 万条数据用 `python-algorithms/data-collection/backfill_review_id.py` 回填到
+  `data/collect/processed/`（494,476 个唯一内容 + 5,524 条消歧）：
+  - 4,638 组完全相同的重复记录被 `_2/_3` 区分；
+  - `review_text_features` 与 `reviews_clean` 按行一一对应；
+- Spark 实验统一经 `JobUtils.ensureReviewId()` 读取该列（缺失时按同一公式派生）；
+- RAG 评论文档 id = `rev:<review_id>`，因此**RAG 证据可直接回查异常检测/近重复/风险分析结果**。
+
+### 数据统计口径
+
+| 数字 | 含义 |
+|------|------|
+| 500,000 | 评论行数（`reviews_clean.parquet`） |
+| 494,476 | 唯一内容组数（5,524 行为完全重复内容，已用 `_2/_3` 消歧） |
+| 494,031 | 去重后的 `(user_id, parent_asin)` 边数（`user_product_edges.csv`，GraphSAGE 输入；同一用户多次评论同一商品合并为一条边） |
+| 106,054 | 恢复的商品图片记录（21,145 个商品有主图） |
+| 21,164 / 21,165 | 商品知识文档 / 分析结果文档 |
+
+### RAG 检索质量评估
+
+`scripts/rag_eval.py` 从真实数据构建 27 条、6 类查询的规则弱标注测试集
+（ASIN 精确 / 中文属性 / 品牌品类定位 / 对比 / 多轮指代 / 推荐解释），
+计算 Recall@K、Precision@K、MRR、NDCG@K、ASIN 正确率、引用准确率等：
+
+```bash
+python scripts/rag_eval.py build     # 生成 experiments/rag_eval/eval_set.jsonl
+python scripts/rag_eval.py run       # 调 /api/rag/ask 评测 → experiments/rag_eval/eval_results.json
+```
+
+> 标注为**规则弱标注**（低分/高赞/关键词匹配），不是逐条人工标注；正式报告中应如实说明。
 
 ---
 

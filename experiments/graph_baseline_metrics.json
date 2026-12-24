@@ -1,0 +1,15 @@
+{
+  "protocol": "same test edges & negative sampling as graphsage.py (seed42 split 10%, default_rng(42) uniform product negatives excluding all known edges)",
+  "n_edges": 494031,
+  "n_test": 49403,
+  "n_neg": 49403,
+  "baseline_auc": {
+    "random": 0.5,
+    "popularity_product_degree": 0.9162,
+    "user_degree": 0.5,
+    "degree_product": 0.5028
+  },
+  "graphsage_test_auc": 0.7652,
+  "graphsage_test_auc_std": 0.0067,
+  "note": "degrees computed from TRAIN edges only; negatives exclude every known edge"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-api_base="${AMAZON_REVIEW_API:-http://127.0.0.1:8080/api}"
+api_base="${AMAZON_REVIEW_API:-http://127.0.0.1:8085/api}"
 endpoints=(
   "/data/overview"
   "/data/sentiment/metrics"
@@ -16,6 +16,8 @@ endpoints=(
   "/data/alerts"
   "/experiments"
   "/ai/status"
+  "/rag/status"
+  "/rag/products/search?q=radio"
 )
 
 for endpoint in "${endpoints[@]}"; do

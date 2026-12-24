@@ -62,7 +62,10 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     hive.searchProducts(q, limit)
 
   // ---------- 主入口 ----------
-  def ask(question: String, topK: Int = 8, sessionId: String = "", contextAsin: String = ""): ObjectNode = {
+  def ask(question: String, topK: Int = 8, sessionId: String = "",
+          contextAsin: String = "", retrievalMode: String = "rrf"): ObjectNode = {
+    val mode = Seq("bm25", "vec", "rrf", "rrf_rerank")
+      .find(_ == retrievalMode).getOrElse("rrf")
     val q = Option(question).map(_.trim).getOrElse("")
     if (q.isEmpty) throw new IllegalArgumentException("question 不能为空")
     val intent = parseIntent(q)
@@ -105,7 +108,7 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
       if (asinFilter.nonEmpty) retriever.search("products", kw, qvec, asinFilter, topK = 3)
       else retriever.search("products", kw, qvec, topK = 3)
     val reviewHits = retriever.search("reviews", kw, qvec,
-      asinFilter = asinFilter, lowRatingOnly = intent.lowRatingOnly, topK = topK)
+      asinFilter = asinFilter, lowRatingOnly = intent.lowRatingOnly, topK = topK, mode = mode)
     val analysisHits =
       if (asinFilter.nonEmpty) retriever.search("analysis", kw, qvec, asinFilter, topK = 3)
       else retriever.search("analysis", kw, qvec, topK = 2)
@@ -164,7 +167,7 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
     root.put("context_title", locatedBy)
     root.put("generated_at", Instant.now().toString)
     root.put("embedding_model", embed.modelName)
-    root.put("retrieval", "bm25+knn/rrf")
+    root.put("retrieval", mode)
     root.put("limitation", "答案仅基于检索到的评论证据与分析结果，评论中的观点不代表客观事实。")
     val evArr = mapper.createArrayNode()
     evidence.foreach { h => evArr.add(evidenceNode(h)) }

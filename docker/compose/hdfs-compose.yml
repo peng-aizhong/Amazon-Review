@@ -1,4 +1,4 @@
-﻿services:
+services:
   namenode:
     image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
     container_name: hadoop-namenode
@@ -28,7 +28,7 @@
       # DataNode 广告主机名设为 localhost，配合宿主机
       # dfs.client.use.datanode.hostname=true 即可经 9866 发布端口读写数据；
       # 容器内 Hive 客户端默认走容器 IP，不受影响。
-      HDFS_CONF_dfs_datanode_hostname: "localhost"
+      HDFS_CONF_dfs_datanode_hostname: "hadoop-datanode"
       SERVICE_PRECONDITION: "namenode:9870"
     ports:
       - "9864:9864"

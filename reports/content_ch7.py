@@ -71,7 +71,9 @@ def write(r):
             ["/api/data/sentiment/metrics、/sentiment/mismatches、/sentiment/summary", "GET", "LR/NB 指标、文本-评分不一致样例、汇总", "sentiment_model_metrics、sentiment_mismatch_examples、sentiment_predictions"],
             ["/api/data/clusters/metrics、/clusters/profile、/clusters/k-evaluation、/clusters/seed-stability", "GET", "KMeans 指标、簇画像、K 值评估、种子稳定性", "kmeans_model_metrics、kmeans_cluster_profile、kmeans_k_evaluation、kmeans_seed_stability"],
             ["/api/data/explain/trend、/explain/sentiment、/explain/kmeans", "GET", "趋势特征重要性、情感词权重、簇中心热力", "trend_feature_importance、sentiment_feature_weights、kmeans_cluster_centers"],
-            ["/api/data/alerts", "GET", "实时预警最近 30 条", "data/model_output/flink_alerts.jsonl（或 flink_alerts 表）"],
+            ["/api/data/alerts、/data/flink/stats", "GET", "实时预警最近 30 条；Flink 吞吐/窗口/去重/延迟指标", "flink_alerts.jsonl、flink_alert_stats.json"],
+            ["/api/stream/review、/stream/burst", "POST", "单条实时评论上报与突发压测", "Kafka amazon-reviews-replay"],
+            ["/api/stream/live/start、/live/stop、/live/status、/stream/status", "POST/GET", "启停 Hacker News 真实外部实时流并查看状态", "Hacker News Firebase API + Kafka"],
             ["/api/jobs/run?job=xxx、/api/jobs/status、/api/jobs/status/{job}", "POST/GET", "异步触发作业、查看 14 类作业状态与结果摘要", "JobsController（线程池 2 并发）"],
             ["/api/rag/status、/api/rag/ask、/api/rag/products/search、/api/hive/query", "GET/POST", "RAG 索引状态与问答、商品名搜索、Hive SQL 查询", "Lucene 索引 + ONNX EmbeddingService + HiveService"],
         ],
@@ -206,8 +208,12 @@ def write(r):
 
     r.h3("7.2.8　实时预警与 Hive SQL 工作台")
     r.p(
-        "① 实时预警页面（/alert）读取 /api/data/alerts，展示 Kafka/Flink 回放产生的最近 30 条窗口告警（商品、窗口起止、评论数、"
-        "平均评分、低评分率、异常数、告警类型与等级、描述），对应 2.5 节 Kafka + Flink 实时预警链路与 flink_alerts 表（4,981 条）；"
+        "① 实时预警页面（/alert）采用渐变页头与实时指标条（已处理事件、已产出告警、吞吐、平均窗口延迟、最后刷新时间），"
+        "中部为“实时数据接入”双卡片：方案 A 展示 Hacker News 真实外部实时流的运行状态、已拉取条目/已推送 Kafka 数与启动/停止按钮，"
+        "方案 B 提供实时评论上报表单（用户 ID、商品/主题 ID、评分、正文）与“突发压测 20 条（低分）”“单用户刷屏 20 条”按钮，"
+        "同时保留“历史回放（5 万条）”入口；下方为预警类型环形图、预警等级横向条形图、预警规则表与最近 30 条告警明细表，"
+        "页面每 2 秒自动轮询 /api/data/alerts 与 /api/data/flink/stats。方案 B 实测 20 条 1 星突发评论约 7 秒内触发 burst/medium 与 "
+        "low_rating_ratio/high 两条告警并自动出现在列表中，对应 2.5 节实时链路与 flink_alerts 表（历史回放基线 4,981 条）；"
         "② Hive SQL 数据分析工作台（/sql）提供表清单与 SQL 查询框，执行结果以表格展示，用于临时查询与结果导出前的数据核对。"
         "后台 14 类 Spark 作业统一由 POST /api/jobs/run?job=xxx 触发并经 /api/jobs/status 查询状态，"
         "不再单独设置前端“实验任务”页面，以简化导航层级、突出数据分析本身。"
@@ -236,12 +242,12 @@ def write(r):
 
     r.h3("7.3.2　接口冒烟测试")
     r.p(
-        "scripts/smoke-test.sh 依次请求 15 个代表性接口（覆盖总览、情感、趋势、聚类、可解释性、风险、图、实时预警、实验列表、"
-        "AI 状态、用户风险总览、RAG 状态与商品搜索），校验响应中的 code 字段为 0。最近一次运行 16/16 通过，结果如表 7-4。"
+        "scripts/smoke-test.sh 依次请求 19 个代表性接口（覆盖总览、用户风险、情感、趋势、聚类、可解释性、风险、图、实时预警与 Flink 指标、"
+        "实时接入状态、实验列表、AI 状态、RAG 状态与商品搜索），校验响应中的 code 字段为 0。最近一次运行 19/19 通过，结果如表 7-4。"
         "此外，专项脚本对 35 个前端数据接口逐一探测，全部返回 code=0 且 data 非空（此前修复后复测）。"
     )
     r.table(
-        "表7-4　接口冒烟测试结果（16/16 通过）",
+        "表7-4　接口冒烟测试结果（19/19 通过）",
         ["序号", "接口", "结果", "返回内容摘要"],
         [
             ["1", "/data/overview", "PASS", "评论 494,476、商品 21,164、异常 77,590、重复 73,989、风险分布"],
@@ -255,11 +261,14 @@ def write(r):
             ["9", "/data/explain/kmeans", "PASS", "4×9 簇中心"],
             ["10", "/data/risk/top", "PASS", "高风险商品列表"],
             ["11", "/data/graph/overview", "PASS", "节点、社区、社区风险"],
-            ["12", "/data/alerts", "PASS", "最近告警"],
-            ["13", "/experiments", "PASS", "实验清单与指标"],
-            ["14", "/ai/status", "PASS", "AI 模型状态"],
-            ["15", "/rag/status", "PASS", "索引计数与向量覆盖率"],
-            ["16", "/rag/products/search?q=radio", "PASS", "商品搜索候选"],
+            ["12", "/data/alerts", "PASS", "最近告警（含实时上报产生的新告警）"],
+            ["13", "/data/flink/stats", "PASS", "Flink 事件数、窗口数、吞吐与延迟"],
+            ["14", "/stream/status", "PASS", "Kafka 地址、topic 与上报总数"],
+            ["15", "/stream/live/status", "PASS", "Hacker News 实时流运行状态与计数"],
+            ["16", "/experiments", "PASS", "实验清单与指标"],
+            ["17", "/ai/status", "PASS", "AI 模型状态"],
+            ["18", "/rag/status", "PASS", "索引计数与向量覆盖率"],
+            ["19", "/rag/products/search?q=radio", "PASS", "商品搜索候选"],
         ],
         font_size=8,
         col_align=["c", "l", "c", "l"],
@@ -301,7 +310,7 @@ def write(r):
     r.h3("7.3.4　测试结论")
     r.p(
         "综合三类测试：① 数据层 13/13 通过，说明主数据行数、主键、哈希规则、缺失率、表对齐、边数与图片覆盖符合预期；"
-        "② 接口层 16 个冒烟接口与 35 个数据接口均正常返回，未出现空数据或 500 错误；③ 页面层 18 个页面无 JavaScript 报错，"
+        "② 接口层 19 个冒烟接口与 35 个数据接口均正常返回，未出现空数据或 500 错误；③ 页面层 18 个页面无 JavaScript 报错，"
         "关键页面（RAG、总览、风险、趋势）截图验证可看到真实数据与图片。测试仍以脚本冒烟与人工截图验证为主，"
         "尚未建立完整的 Scala 单元测试与自动化回归测试体系，这是后续工程化的改进方向。"
     )
@@ -353,6 +362,7 @@ def write(r):
     r.h3("7.4.4　局限与改进方向")
     r.p("（1）标签局限：异常检测、情感分类、商品风险评分均为无监督或弱标签（以星级代理情感），缺少人工逐条标注的“虚假评论/真实故障”真值。后续应抽样人工标注 500～1,000 条构建独立验证集，并报告人工复核的准确率与一致性（Kappa 等）。")
     r.p("（2）用户行为标签与样本充分性：没有真实刷评标签，且 99.60% 的用户仅有 1～2 条评论，只能标记为“证据不足”；校正后可评估用户仅 1,922 人、异常候选 6 人（高风险 0 人）。样本充分性阈值（1～2 / 3～5 / 6～10 / ≥11）与四维权重为经验设定，尚未经人工标注验证最优性；后续需积累更长时间跨度的用户行为（浏览、购买、退货等）并开展人工抽样核查与阈值敏感性分析。")
+    r.p("（3）实时数据源边界：Amazon 官方 PA-API 5.0 不提供评论正文，合规且稳定的 Amazon 实时评论流不可得；方案 A 采用 Hacker News 官方公开 API 作为真实外部流，并用简易英文情感词典把文本映射为 1～5 星评分，仅用于验证实时链路与预警规则，不等同于 Amazon 真实评分或刷评标签；方案 B 由页面手动上报可控新数据。两项均如实标注数据来源与口径，不宣称直连 Amazon 实时评论。")
     r.p("（3）RAG 质量：语义向量仅覆盖 24.43% 的高价值评论（其余仅 BM25）；评测集为 27 条规则弱标注（非人工标注）；RRF 在 k=60 下与 BM25 结果接近，重排模型（ms-marco）未带来提升；现有评论索引（499,972 篇）基于清洗前快照，而主数据已为 494,476 条，需按最新数据重建索引以保持 review_id 一致（约 2～3 小时，可断点续建）。")
     r.p("（4）风险评分：六维等权与 min-max 归一化为主观设定，未做敏感性分析；小样本商品（评论数 1～3 条）的比率放大导致部分高风险商品来自个别评论；后续可加平滑、设最小评论数门槛、做熵权/AHP 权重与权重扰动敏感性分析，并结合真实售后数据校验。")
     r.p("（5）趋势预测：月度评论量预测的 WAPE 约 60%～62%，且目标不是销量；后续可引入价格、促销、节假日、广告投放等外部特征，使用分层/集成模型并报告预测区间。")

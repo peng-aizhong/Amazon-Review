@@ -64,11 +64,13 @@ def write(r):
             ["26", "frontend/vue3-dashboard/src/views/RagChat.vue", "RAG 问答前端页面（商品搜索/上下文/证据表）", "7.2.7", "211"],
             ["27", "scripts/rag_eval.py", "RAG 评测集构建与四模式评测", "6.6", "409"],
             ["28", "scripts/test_data_integrity.py", "数据完整性 13 项自动化检查", "2.4.4、7.3", "114"],
+            ["29", "backend-springboot/.../streaming/StreamProducer.scala", "共享 Kafka 生产者与实时事件构造", "2.5", "68"],
+            ["30", "backend-springboot/.../streaming/LiveStreamProducer.scala", "Hacker News 真实外部实时流生产者与状态统计", "2.5", "150"],
+            ["31", "backend-springboot/.../controller/StreamIngestController.scala", "实时评论上报、突发压测与实时流控制接口", "2.5、7.1", "112"],
         ],
         font_size=7.5,
         col_align=["c", "l", "l", "c", "c"],
     )
-
     # ================================================================== 附录 B
     r.h1("附录 B　运行环境与运行步骤")
     r.p("运行环境如表 B-1 所示；以下步骤以 Windows 本机（已验证）为主，Docker 部署同理（docker compose up -d）。")
@@ -93,8 +95,8 @@ def write(r):
     r.p("（3）启动后端（:8085）：设置 JAVA_HOME=D:\\jdk21\\jdk-21.0.11，执行 cd backend-springboot && mvn spring-boot:run（或运行 start-project.ps1）；启动后访问 http://localhost:8085/api/rag/status 验证。")
     r.p("（4）构建前端：cd frontend/vue3-dashboard && npm install && npm run build；后端通过资源映射托管 dist，直接访问 http://localhost:8085 即可（开发模式可 npm run dev 用 5173 端口）。")
     r.p("（5）依次触发分析任务（也可通过 POST /api/jobs/run?job=xxx 触发）：按依赖顺序运行 review_stats、anomaly、duplicate、user_anomaly、louvain、graph_risk、risk、trend、sentiment、kmeans、explainability、rag_build、alert_ingest。")
-    r.p("（6）体检与验证：执行 scripts/smoke-test.sh（16 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 18 个页面。")
-    r.p("（7）可选实时链路：先 docker compose up -d kafka kafka-init，再触发 replay 作业，启动 FlinkAlertJob（mvn exec:java 或容器 alert-worker），观察 flink_alert_stats.json，最后运行 alert_ingest 落表 flink_alerts。")
+    r.p("（6）体检与验证：执行 scripts/smoke-test.sh（19 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 18 个页面。")
+    r.p("（7）可选实时链路：先启动本机 Kafka（`scripts/start_kafka.sh` 或 docker compose up -d kafka kafka-init）并创建 topic amazon-reviews-replay（3 分区），再启动 FlinkAlertJob（脚本 `scripts/start_flink_alert.sh` 或容器 alert-worker）；随后在 /alert 页面选择“历史回放（5 万条）”“启动实时流（Hacker News）”或“实时评论上报 / 突发压测”，观察 flink_alert_stats.json 与页面告警，最后运行 alert_ingest 落表 flink_alerts。")
     r.p("（8）可选大模型问答：设置环境变量 LLM_API_KEY / LLM_API_BASE / LLM_MODEL 后重启后端；未配置时自动使用抽取式回答。")
 
     # ================================================================== 附录 C

@@ -74,6 +74,13 @@ export default {
   agentChat: (body) => post('/agent/chat', body),
   agentClear: (body) => post('/agent/clear', body),
   alerts: () => get('/data/alerts'),
+  flinkStats: () => get('/data/flink/stats'),
+  // 实时数据接入（方案 A + B）
+  streamReview: (body) => post('/stream/review', body),
+  streamBurst: (body) => post('/stream/burst', body),
+  liveStart: () => post('/stream/live/start'),
+  liveStop: () => post('/stream/live/stop'),
+  liveStatus: () => get('/stream/live/status'),
   // 数据规模实时统计
   experiments: () => get('/experiments')
 }

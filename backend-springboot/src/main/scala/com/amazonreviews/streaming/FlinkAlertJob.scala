@@ -18,6 +18,7 @@ import org.apache.flink.streaming.api.functions.KeyedProcessFunction
 import org.apache.flink.streaming.api.functions.sink.RichSinkFunction
 import org.apache.flink.streaming.api.functions.windowing.ProcessWindowFunction
 import org.apache.flink.streaming.api.windowing.assigners.TumblingEventTimeWindows
+import org.apache.flink.streaming.api.windowing.triggers.ContinuousProcessingTimeTrigger
 import org.apache.flink.streaming.api.windowing.time.Time
 import org.apache.flink.streaming.api.windowing.windows.TimeWindow
 import org.apache.flink.util.Collector
@@ -119,6 +120,7 @@ object FlinkAlertJob {
     val raw: DataStream[String] = env.fromSource(
       source,
       WatermarkStrategy.forBoundedOutOfOrderness[String](Duration.ofSeconds(5))
+        .withIdleness(Duration.ofSeconds(10))
         .withTimestampAssigner(new SerializableTimestampAssigner[String] {
           override def extractTimestamp(e: String, recTs: Long): Long = {
             try {
@@ -149,6 +151,7 @@ object FlinkAlertJob {
     // 事件时间必须用演示 event_timestamp，不能再被原始 timestamp 覆盖
     val withWm: DataStream[ReviewEvent] = events.assignTimestampsAndWatermarks(
       WatermarkStrategy.forBoundedOutOfOrderness[ReviewEvent](Duration.ofSeconds(5))
+        .withIdleness(Duration.ofSeconds(10))
         .withTimestampAssigner(new SerializableTimestampAssigner[ReviewEvent] {
           override def extractTimestamp(e: ReviewEvent, r: Long): Long = e.event_timestamp
         }))
@@ -157,8 +160,10 @@ object FlinkAlertJob {
       withWm.keyBy((e: ReviewEvent) => e.parent_asin)
 
     val windowed: WindowedStream[ReviewEvent, String, TimeWindow] =
-      // 演示用 10 秒滚动窗口（生产可改为 60s）
+      // 演示用 10 秒事件时间滚动窗口；叠加 3 秒处理时间定时触发，
+      // 保证低流量/空闲流下告警也能及时产出（重复触发由 alert_id 状态去重拦截）
       keyed.window(TumblingEventTimeWindows.of(Time.seconds(10)))
+        .trigger(ContinuousProcessingTimeTrigger.of(Time.seconds(3)))
 
     val alerts: DataStream[WindowAlert] =
       windowed.process(new AlertProcessFunction())
@@ -249,7 +254,7 @@ class AlertJsonlSink(outPath: String, statsPath: String)
     writer.newLine()
     writer.flush()
     sinceStats += 1
-    if (sinceStats >= 10) { sinceStats = 0; flushStats() }
+    if (sinceStats >= 1) { sinceStats = 0; flushStats() }
   }
 
   private def flushStats(): Unit = try {

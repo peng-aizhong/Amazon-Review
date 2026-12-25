@@ -35,7 +35,7 @@ def main():
                          columns=["parent_asin", "image_url", "is_primary"])
 
     n = rev.num_rows
-    results.append(check("reviews 行数 = 500,000", n == 500000, f"rows={n}"))
+    results.append(check("reviews 行数 = 494,476（清洗去重后）", n == 494476, f"rows={n}"))
 
     rids = rev["review_id"].to_pylist()
     results.append(check("review_id 非空", all(bool(x) for x in rids)))
@@ -76,9 +76,9 @@ def main():
     feat_ids = feat["review_id"].to_pylist()
     results.append(check("features.review_id 与 reviews 同序一致", feat_ids == rids))
 
-    # 边表口径：500,000 行 = 评论数；去重 (user,parent_asin) = 494,031
+    # 边表口径：494,476 行 = 清洗后评论数；去重 (user,parent_asin) = 494,031
     pair = set(zip(edges["user_id"].to_pylist(), edges["parent_asin"].to_pylist()))
-    results.append(check("user_product_edges 行数 = 500,000", edges.num_rows == 500000))
+    results.append(check("user_product_edges 行数 = 494,476", edges.num_rows == 494476, f"rows={edges.num_rows}"))
     results.append(check("去重 (user,parent_asin) 边数 = 494,031", len(pair) == 494031,
                          f"unique={len(pair)}"))
 

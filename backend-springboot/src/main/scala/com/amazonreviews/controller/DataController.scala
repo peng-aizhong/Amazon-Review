@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation._
 
 /**
  * REST API（原 Pekko HTTP 路由迁入 Spring MVC）。
- *  GET /api/experiments        GraphSAGE 指标 + Hive 实时统计
+ *  GET /api/experiments        用户/商品/边实时统计
  *  GET /api/products/search    商品名称搜索
  *  GET /api/collect/status     采集任务状态
  *  POST /api/collect/start     触发 Scala 数据采集
@@ -15,17 +15,17 @@ import org.springframework.web.bind.annotation._
 @RequestMapping(Array("/api"))
 class DataController(hive: HiveService, collect: CollectService) {
 
-  /** GraphSAGE 结果总览 */
+  /** 数据规模实时统计（用户/商品/边） */
   @GetMapping(Array("/experiments"))
   def experiments: String = {
-    val embRows = hive.countOf("SELECT COUNT(*) cnt FROM user_graph_embeddings").getOrElse("0")
+    val userRows = hive.countOf("SELECT COUNT(*) cnt FROM user_statistics").getOrElse("0")
+    val prodRows = hive.countOf("SELECT COUNT(*) cnt FROM products").getOrElse("0")
     val edgeRows = hive.countOf("SELECT COUNT(*) cnt FROM user_product_edges").getOrElse("0")
-    val graphsage = readExpJson("graphsage_metrics.json")
     ApiResponse.ok(
       ApiResponse.obj(
-        ("graphsage", graphsage),
         ("live", ApiResponse.obj(
-          ("embedding_rows", ApiResponse.str(embRows)),
+          ("user_rows", ApiResponse.str(userRows)),
+          ("product_rows", ApiResponse.str(prodRows)),
           ("edge_rows", ApiResponse.str(edgeRows))
         ))
       )
@@ -53,18 +53,5 @@ class DataController(hive: HiveService, collect: CollectService) {
   def collectStart: String = {
     new Thread(() => collect.runCollection(), "collect-worker").start()
     ApiResponse.ok(ApiResponse.obj(("status", "\"started\"")))
-  }
-
-  private def readExpJson(name: String): String = {
-    val base = sys.env.getOrElse("AMAZON_EXPERIMENTS_DIR", "/app/experiments")
-    val p = s"$base/$name"
-    try {
-      val src = scala.io.Source.fromFile(p, "UTF-8")
-      try src.mkString finally src.close()
-    } catch {
-      case _: Exception =>
-        println(s"[api] WARN cannot read $p")
-        "null"
-    }
   }
 }

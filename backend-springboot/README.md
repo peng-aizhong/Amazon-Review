@@ -1,12 +1,10 @@
-# 基于 GraphSAGE 图嵌入的电商用户行为分析系统
+# 电商评论可信度分析与商品质量风险预警系统（后端）
 
 基于 **Spring Boot + Apache Spark + Scala + Vue3** 的 Amazon Reviews 电子产品数据分析与可视化平台。
 
 ## 项目简介
 
-本系统对 Amazon Reviews 2023 Electronics 数据集（50 万条评论、2.1 万商品、47.5 万用户）进行图表示学习分析：
-用 GraphSAGE 在用户—商品二部图上学习用户行为向量，通过链路预测任务检验学习效果（AUC=0.7652），
-并以 Web 仪表盘可视化分析结果。
+本系统对 Amazon Reviews 2023 Electronics 数据集（494,476 条评论、2.1 万商品、47.5 万用户）进行分布式统计分析、异常检测、社区发现、风险评估与 RAG 智能问答，并以 Web 仪表盘可视化分析结果。
 
 ## 技术架构
 
@@ -37,16 +35,16 @@ AmazonReviews/
 │   │   ├── controller/    # REST API（DataController）
 │   │   ├── entity/        # 统一响应封装
 │   │   ├── service/       # 业务逻辑（HiveService / CollectService）
-│   │   ├── spark/         # Spark 作业（GraphAnalysisJob）
+│   │   ├── spark/         # Spark 作业（统计/异常/重复/用户/社区/风险/趋势/情感/聚类）
 │   │   └── streaming/     # 流处理预留
 │   ├── src/main/resources/application.yml
 │   └── pom.xml
 ├── frontend/vue3-dashboard/     # Vue3 前端（:5173）
-├── python-algorithms/           # GraphSAGE 训练脚本（graphsage.py）
+├── python-algorithms/           # 数据采集与辅助脚本
 ├── data/
 │   ├── collect/                 # 采集数据（raw + processed）
-│   ├── model_input/             # GraphSAGE 输入（边列表）
-│   └── model_output/            # GraphSAGE 输出（用户嵌入）
+│   ├── model_input/             # 图计算中间输入
+│   └── model_output/            # Flink 告警等中间输出
 ├── experiments/                 # 实验指标归档
 └── docker/                      # HDFS/Hive 环境
 ```
@@ -88,7 +86,7 @@ SHA1 确定性选品（目标 50 万条、单商品上限 5000 条），Spark �
 
 | 接口 | 说明 |
 |------|------|
-| GET /api/experiments | GraphSAGE 指标 + Hive 实时统计 |
+| GET /api/experiments | 用户/商品/边实时统计 |
 | GET /api/products/search?q= | 商品名称搜索 |
 | POST /api/collect/start | 触发 Scala 数据采集 |
 | GET /api/collect/status | 采集进度 |
@@ -96,4 +94,4 @@ SHA1 确定性选品（目标 50 万条、单商品上限 5000 条），Spark �
 ## 环境前提
 
 - Docker：HDFS（namenode:9000）、Hive（Metastore :9083），见 `docker/`
-- JDK 21、Maven、Python 3.11（graphsage.py 训练用）
+- JDK 21、Maven、Python 3.11（数据辅助脚本用）

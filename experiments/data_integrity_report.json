@@ -1,19 +1,19 @@
 {
   "rows": {
-    "reviews": 500000,
-    "features": 500000,
-    "edges": 500000,
+    "reviews": 494476,
+    "features": 494476,
+    "edges": 494476,
     "products": 21164,
     "images": 106054
   },
-  "unique_review_ids": 500000,
+  "unique_review_ids": 494476,
   "unique_user_product_edges": 494031,
   "primary_image_products": 21145,
   "checks": [
     {
-      "name": "reviews 行数 = 500,000",
+      "name": "reviews 行数 = 494,476（清洗去重后）",
       "ok": true,
-      "detail": "rows=500000"
+      "detail": "rows=494476"
     },
     {
       "name": "review_id 非空",
@@ -23,7 +23,7 @@
     {
       "name": "review_id 全局唯一",
       "ok": true,
-      "detail": "unique=500000 / 500000"
+      "detail": "unique=494476 / 494476"
     },
     {
       "name": "review_id = sha256(规则)（抽样200条）",
@@ -33,7 +33,7 @@
     {
       "name": "text 缺失率 < 1%",
       "ok": true,
-      "detail": "null=28"
+      "detail": "null=490"
     },
     {
       "name": "rating 缺失率 < 1%",
@@ -51,9 +51,9 @@
       "detail": ""
     },
     {
-      "name": "user_product_edges 行数 = 500,000",
+      "name": "user_product_edges 行数 = 494,476",
       "ok": true,
-      "detail": ""
+      "detail": "rows=494476"
     },
     {
       "name": "去重 (user,parent_asin) 边数 = 494,031",

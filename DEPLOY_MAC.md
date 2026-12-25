@@ -159,7 +159,6 @@ Body: {"asin":"...","question":"为什么该商品是高风险？"}
 ## 当前部署边界
 
 - 原项目的 HDFS、独立 Hive 和 MySQL 服务没有部署；本版用 Spark 本地文件与内存 Catalog 完成相同的 Web 查询链路。
-- GraphSAGE 页面展示仓库已有指标 `AUC=0.7652 ± 0.0067`，没有在 4GB Docker 虚拟机内重新训练 PyTorch 图模型，因此 `embedding_rows` 为 0。
 - 趋势预测目标泄漏已在部署版本修复并重跑；结果见 `experiments/trend_metrics_after_fix.json`。
 - 其他已知口径问题仍需按代码审查报告修复，特别是 Isolation Forest、用户首条评论突发计数、商品重复比例和图社区实现。
 

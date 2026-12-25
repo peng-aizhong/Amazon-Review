@@ -452,6 +452,22 @@ class AnalysisController(hive: HiveService) {
   }
 
   // ---------- 实验八 实时预警 ----------
+  /** 告警对象可读名称：Amazon ASIN → 商品标题；Wikimedia 域名 → 中文来源名 */
+  private def alertSourceName(asin: String): String = {
+    if (asin == null || asin.isEmpty) ""
+    else if (asin.startsWith("WM_")) {
+      val domain = asin.stripPrefix("WM_").toLowerCase
+      if (domain.contains("wikidata")) "Wikidata 实时编辑流"
+      else if (domain.contains("commons")) "Wikimedia Commons 编辑流"
+      else if (domain.contains("wikipedia")) s"维基百科 · $domain"
+      else s"Wikimedia · $domain"
+    } else if (asin.startsWith("HN_")) "Hacker News 实时评论流"
+    else {
+      val t = hive.titleOf(asin)
+      if (t != null && t.nonEmpty && t != asin) t else asin
+    }
+  }
+
   @GetMapping(Array("/alerts"))
   def alerts(): String = {
     // 路径解析优先级：显式配置 → AMAZON_OUTPUT_DIR → 本机默认落盘目录（回放产物在 model_output）
@@ -476,7 +492,7 @@ class AnalysisController(hive: HiveService) {
         val n = mapper.readTree(line)
         Map(
           "parent_asin" -> n.path("parent_asin").asText(""),
-          "product_title" -> hive.titleOf(n.path("parent_asin").asText("")),
+          "product_title" -> alertSourceName(n.path("parent_asin").asText("")),
           "window_start" -> n.path("window_start").asLong(0).toString,
           "window_end" -> n.path("window_end").asLong(0).toString,
           "review_count" -> n.path("review_count").asLong(0).toString,
@@ -565,7 +581,11 @@ class AnalysisController(hive: HiveService) {
     }
     val asinArr = mapper.createArrayNode()
     asinCnt.toSeq.sortBy(-_._2).take(8).foreach { case (asin, cnt) =>
-      val o = mapper.createObjectNode(); o.put("parent_asin", asin); o.put("cnt", cnt); asinArr.add(o)
+      val o = mapper.createObjectNode()
+      o.put("parent_asin", asin)
+      o.put("title", alertSourceName(asin))
+      o.put("cnt", cnt)
+      asinArr.add(o)
     }
     val timelineArr = mapper.createArrayNode()
     minuteCnt.toSeq.sortBy(_._1).foreach { case (minute, cnt) =>

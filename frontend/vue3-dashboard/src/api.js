@@ -21,6 +21,10 @@ export default {
   jobStatus: () => get('/jobs/status'),
   // 真实数据
   overview: () => get('/data/overview'),
+  compare: (asin1, asin2) => get('/data/compare', { asin1, asin2 }),
+  productDetail: (asin) => get('/data/product/detail', { asin }),
+  userDetail: (user_id) => get('/data/user/detail', { user_id }),
+  searchProducts: (q, limit = 8) => get('/products/search', { q, limit }),
   statsRating: () => get('/data/stats/rating'),
   statsText: () => get('/data/stats/text'),
   statsTextByRating: () => get('/data/stats/text-by-rating'),
@@ -39,7 +43,7 @@ export default {
   graphOverview: () => get('/data/graph/overview'),
   riskDist: () => get('/data/risk/dist'),
   riskTop: () => get('/data/risk/top'),
-  riskList: (level) => get('/data/risk/list', { level }),
+  riskList: (level, q = '', sort = '') => get('/data/risk/list', { level, q, sort }),
   riskDetail: (asin) => get('/data/risk/detail', { asin }),
   trendMetrics: () => get('/data/trend/metrics'),
   trendSeries: (asin) => get('/data/trend/series', { asin }),
@@ -64,6 +68,11 @@ export default {
   ragStatus: () => get('/rag/status'),
   ragBuild: () => post('/rag/build', {}),
   ragSearchProducts: (q, limit) => get('/rag/products/search', { q, limit }),
+  // 智能体 Agent
+  agentStatus: () => get('/agent/status'),
+  agentTools: () => get('/agent/tools'),
+  agentChat: (body) => post('/agent/chat', body),
+  agentClear: (body) => post('/agent/clear', body),
   alerts: () => get('/data/alerts'),
   // 数据规模实时统计
   experiments: () => get('/experiments')

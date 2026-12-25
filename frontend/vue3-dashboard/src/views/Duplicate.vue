@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>近重复评论发现</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>近重复评论发现</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         href="/api/report/duplicates.csv">导出重复对 CSV</a>
+    </div>
     <div class="row">
       <div class="panel"><h3>各算法发现数量</h3><div ref="methodRef" class="chart"></div></div>
       <div class="panel"><h3>相似度分布</h3><div ref="simRef" class="chart"></div></div>

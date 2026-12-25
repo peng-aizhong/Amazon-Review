@@ -5,7 +5,11 @@
         <h2>用户异常行为分析</h2>
         <div class="sub">基于行为特征的用户异常风险识别 · 历史数据回放 · 无真实标签口径</div>
       </div>
-      <span class="scope-badge">历史数据回放 · 无真实标签</span>
+      <div style="display:flex;align-items:center;gap:10px">
+        <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:6px 12px;font-size:12px"
+           href="/api/report/users.csv">导出用户 CSV</a>
+        <span class="scope-badge">历史数据回放 · 无真实标签</span>
+      </div>
     </div>
 
     <div class="notice">
@@ -133,7 +137,10 @@
           </tr></thead>
           <tbody>
             <tr v-for="(r, i) in sortedItems" :key="i" :class="{ active: focus && focus.user_id === r.user_id }">
-              <td class="mono uid" :title="r.user_id" @click="copyId(r.user_id)">{{ shortId(r.user_id) }} <span class="copy">⧉</span></td>
+              <td class="mono uid" :title="r.user_id">
+                <router-link style="color:inherit" :to="{ path: '/user', query: { user_id: r.user_id } }">{{ shortId(r.user_id) }}</router-link>
+                <span class="copy" @click.stop="copyId(r.user_id)" title="复制完整 ID">⧉</span>
+              </td>
               <td>{{ r.review_count }}</td>
               <td>{{ fmt(r.avg_rating) }}</td>
               <td>{{ r.product_count }}</td>

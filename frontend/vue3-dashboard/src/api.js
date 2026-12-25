@@ -74,6 +74,7 @@ export default {
   agentChat: (body) => post('/agent/chat', body),
   agentClear: (body) => post('/agent/clear', body),
   alerts: () => get('/data/alerts'),
+  alertsStats: () => get('/data/alerts/stats'),
   flinkStats: () => get('/data/flink/stats'),
   // 真实外部实时流接入（方案 A）
   liveStart: () => post('/stream/live/start'),

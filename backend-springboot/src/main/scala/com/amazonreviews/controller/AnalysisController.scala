@@ -510,6 +510,76 @@ class AnalysisController(hive: HiveService) {
     ApiResponse.ok(if (json.startsWith("{")) json else "{}")
   }
 
+  /** 全量告警累计统计（类型/等级/时间趋势/Top 对象），避免只看最近 30 条导致图表剧烈波动 */
+  @GetMapping(Array("/alerts/stats"))
+  def alertsStats(): String = {
+    val explicit = sys.props.get("flink.alerts.path")
+      .orElse(sys.env.get("FLINK_ALERTS_PATH"))
+      .orElse(sys.env.get("AMAZON_OUTPUT_DIR").map(d => s"$d/flink_alerts.jsonl"))
+      .filter(x => new java.io.File(x).exists)
+    val path = explicit.getOrElse {
+      val defaults = Seq(
+        "D:\\AmazonReviews\\data\\model_output\\flink_alerts.jsonl",
+        "D:\\AmazonReviews\\data\\analysis\\output\\flink_alerts.jsonl")
+      defaults.find(x => new java.io.File(x).exists).getOrElse(defaults.head)
+    }
+    val mapper = new com.fasterxml.jackson.databind.ObjectMapper()
+    val root = mapper.createObjectNode()
+    val typeCnt = scala.collection.mutable.Map.empty[String, Int].withDefaultValue(0)
+    val levelCnt = scala.collection.mutable.Map.empty[String, Int].withDefaultValue(0)
+    val asinCnt = scala.collection.mutable.Map.empty[String, Int].withDefaultValue(0)
+    val minuteCnt = scala.collection.mutable.Map.empty[String, Int].withDefaultValue(0)
+    val now = System.currentTimeMillis()
+    var total = 0
+    var recent60 = 0
+    val lines = try {
+      val src = scala.io.Source.fromFile(path, "UTF-8")
+      try src.getLines().toList finally src.close()
+    } catch { case _: Exception => Nil }
+    lines.foreach { line =>
+      try {
+        val n = mapper.readTree(line)
+        val t = n.path("alert_type").asText("unknown")
+        val lv = n.path("alert_level").asText("unknown")
+        val asin = n.path("parent_asin").asText("unknown")
+        val det = n.path("detected_at").asLong(0L)
+        val ts = if (det > 0) det else n.path("window_end").asLong(0L)
+        total += 1
+        typeCnt(t) = typeCnt(t) + 1
+        levelCnt(lv) = levelCnt(lv) + 1
+        asinCnt(asin) = asinCnt(asin) + 1
+        if (ts > 0 && now - ts <= 60000L) recent60 += 1
+        if (ts > 0 && now - ts <= 20L * 60L * 1000L) {
+          val minute = new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date(ts))
+          minuteCnt(minute) = minuteCnt(minute) + 1
+        }
+      } catch { case _: Exception => }
+    }
+    val typeArr = mapper.createArrayNode()
+    Seq("burst", "low_rating_ratio", "user_burst", "anomaly_cluster").foreach { t =>
+      val o = mapper.createObjectNode(); o.put("type", t); o.put("cnt", typeCnt(t)); typeArr.add(o)
+    }
+    val levelArr = mapper.createArrayNode()
+    Seq("low", "medium", "high").foreach { lv =>
+      val o = mapper.createObjectNode(); o.put("level", lv); o.put("cnt", levelCnt(lv)); levelArr.add(o)
+    }
+    val asinArr = mapper.createArrayNode()
+    asinCnt.toSeq.sortBy(-_._2).take(8).foreach { case (asin, cnt) =>
+      val o = mapper.createObjectNode(); o.put("parent_asin", asin); o.put("cnt", cnt); asinArr.add(o)
+    }
+    val timelineArr = mapper.createArrayNode()
+    minuteCnt.toSeq.sortBy(_._1).foreach { case (minute, cnt) =>
+      val o = mapper.createObjectNode(); o.put("minute", minute); o.put("cnt", cnt); timelineArr.add(o)
+    }
+    root.put("total", total)
+    root.put("recent_60s", recent60)
+    root.put("type_dist", typeArr)
+    root.put("level_dist", levelArr)
+    root.put("top_asins", asinArr)
+    root.put("timeline", timelineArr)
+    ApiResponse.ok(mapper.writeValueAsString(root))
+  }
+
   // ---------- 实验七 趋势 ----------
   @GetMapping(Array("/trend/metrics"))
   def trendMetrics(): String = {

@@ -15,6 +15,7 @@ endpoints=(
   "/data/risk/top"
   "/data/graph/overview"
   "/data/alerts"
+  "/data/alerts/stats"
   "/data/flink/stats"
   "/stream/status"
   "/stream/live/status"

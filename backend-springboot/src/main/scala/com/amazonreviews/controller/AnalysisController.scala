@@ -649,6 +649,22 @@ class AnalysisController(hive: HiveService) {
       |WHERE split='test'
       |ORDER BY macro_f1 DESC""".stripMargin))
 
+  /** DistilBERT 情感微调实验指标（python-algorithms/bert-finetune 产出） */
+  @GetMapping(Array("/sentiment/bert"))
+  def sentimentBert(): String = {
+    val path = sys.props.get("bert.metrics.path")
+      .orElse(sys.env.get("AMAZON_BERT_METRICS"))
+      .getOrElse("D:\\AmazonReviews\\models\\bert-sentiment-finetuned\\metrics.json")
+    val f = new java.io.File(path)
+    if (!f.exists) return ApiResponse.ok("{}")
+    try {
+      val src = scala.io.Source.fromFile(f, "UTF-8")
+      try ApiResponse.ok(src.mkString) finally src.close()
+    } catch {
+      case _: Exception => ApiResponse.ok("{}")
+    }
+  }
+
   @GetMapping(Array("/sentiment/summary"))
   def sentimentSummary(): String = ok(q(
     """SELECT model_name, COUNT(*) evaluated_rows,

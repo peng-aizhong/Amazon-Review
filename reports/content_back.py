@@ -67,6 +67,7 @@ def write(r):
             ["29", "backend-springboot/.../streaming/StreamProducer.scala", "共享 Kafka 生产者与实时事件构造", "2.5", "68"],
             ["30", "backend-springboot/.../streaming/LiveStreamProducer.scala", "Wikimedia SSE 真实外部实时流生产者与速率统计（HN 备选）", "2.5", "150"],
             ["31", "backend-springboot/.../controller/StreamIngestController.scala", "真实外部实时流启停与状态查询接口", "2.5、7.1", "112"],
+            ["32", "python-algorithms/bert-finetune/train_sentiment.py", "DistilBERT 情感微调、ONNX 导出与指标评估", "5.1.5", "279"],
         ],
         font_size=7.5,
         col_align=["c", "l", "l", "c", "c"],
@@ -95,7 +96,7 @@ def write(r):
     r.p("（3）启动后端（:8085）：设置 JAVA_HOME=D:\\jdk21\\jdk-21.0.11，执行 cd backend-springboot && mvn spring-boot:run（或运行 start-project.ps1）；启动后访问 http://localhost:8085/api/rag/status 验证。")
     r.p("（4）构建前端：cd frontend/vue3-dashboard && npm install && npm run build；后端通过资源映射托管 dist，直接访问 http://localhost:8085 即可（开发模式可 npm run dev 用 5173 端口）。")
     r.p("（5）依次触发分析任务（也可通过 POST /api/jobs/run?job=xxx 触发）：按依赖顺序运行 review_stats、anomaly、duplicate、user_anomaly、louvain、graph_risk、risk、trend、sentiment、kmeans、explainability、rag_build、alert_ingest。")
-    r.p("（6）体检与验证：执行 scripts/smoke-test.sh（20 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 18 个页面。")
+    r.p("（6）模型微调与验证：执行 `D:/python311/python.exe python-algorithms/bert-finetune/train_sentiment.py --epochs 1 --export-onnx` 训练 DistilBERT 情感分类器并导出 int8 ONNX；执行 scripts/smoke-test.sh（21 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 18 个页面。")
     r.p("（7）可选实时链路：先启动本机 Kafka（`scripts/start_kafka.sh` 或 docker compose up -d kafka kafka-init）并创建 topic amazon-reviews-replay（3 分区），再启动 FlinkAlertJob（脚本 `scripts/start_flink_alert.sh` 或容器 alert-worker）；随后在 /alert 页面选择“历史回放（5 万条）”或“启动实时流（Wikimedia EventStreams）”，观察 flink_alert_stats.json 与页面告警，最后运行 alert_ingest 落表 flink_alerts。")
     r.p("（8）可选大模型问答：设置环境变量 LLM_API_KEY / LLM_API_BASE / LLM_MODEL 后重启后端；未配置时自动使用抽取式回答。")
 

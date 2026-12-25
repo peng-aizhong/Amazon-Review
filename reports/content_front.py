@@ -71,6 +71,8 @@ def write(r):
         "与 ONNX Runtime（bge-small-en-v1.5，int8 量化）构建商品、评论、分析三类知识库，实现带证据编号与原文引用的 RAG 智能问答；"
         "使用 Spring Boot 3 与 Vue 3 + ECharts 实现 18 个可视化页面与 35 个数据接口。"
         "实验结果表明：情感分类逻辑回归测试集 Accuracy 达 0.9396、Macro-F1 达 0.9107、AUC 达 0.9748，优于朴素贝叶斯基线；"
+        "基于 distilbert-base-uncased 的预训练语言模型微调分支在 2,000 条训练 / 1,000 条测试子集上取得 "
+        "Accuracy 0.9020、Macro-F1 0.8621、AUC 0.9645，并导出为 int8 ONNX 推理模型；"
         "识别异常评论线索 77,590 条（15.69%）、近重复评论对 73,989 对、用户异常候选 6 人（低/中风险，另 473,179 人证据不足）、"
         "高风险商品 3,354 个（15.85%）；四种检索模式的 Hit@8 为 0.5556～0.6296，引用准确率与抽取式忠实度均为 1.0；"
         "上述结果说明，该架构能够在无真实标签的条件下给出可解释、可复核的异常线索与风险排序。"
@@ -145,7 +147,7 @@ def write(r):
             ["F08", "关系图与社区发现", "GraphX 构图、Louvain 社区发现、社区级风险汇总", "中"],
             ["F09", "商品质量风险评估", "六维加权风险评分与低/中/高三级风险分层", "高"],
             ["F10", "趋势预测", "月度评论量滞后特征回归，对比 persistence/MA3/LR/RF 四种模型", "中"],
-            ["F11", "评论情感分类", "基于评分弱标签的二分类模型（逻辑回归 vs 朴素贝叶斯）", "高"],
+            ["F11", "评论情感分类", "基于评分弱标签的二分类模型（逻辑回归、朴素贝叶斯与 DistilBERT 微调）", "高"],
             ["F12", "商品分群与可解释性", "KMeans 分群与轮廓系数选 K；特征权重/重要性/簇中心解释", "中"],
             ["F13", "实时预警", "Kafka 历史回放 + Flink 事件时间窗口 + 四类预警规则", "中"],
             ["F14", "RAG 智能问答", "商品/评论/分析三知识库混合检索，带证据编号与原文引用的问答", "中"],
@@ -227,11 +229,11 @@ def write(r):
             ["JDK / Scala", "OpenJDK 21.0.11（Temurin）；Scala 2.13.16"],
             ["大数据计算", "Apache Spark 4.0.5（local[*]）；Hive 3.1.3（Metastore :9083，Docker）；Hadoop 3.x（HDFS）"],
             ["流处理组件", "Apache Kafka 3.9.1（KRaft 单节点，消息 topic 3 分区）；Apache Flink 1.20.0"],
-            ["检索与模型推理", "Lucene 9.11.1；ONNX Runtime（bge-small-en-v1.5 int8 384 维、ms-marco-MiniLM-L-6-v2 int8）；PyTorch 2.6.0"],
+            ["检索与模型推理", "Lucene 9.11.1；ONNX Runtime（bge-small-en-v1.5 int8 384 维、ms-marco-MiniLM-L-6-v2 int8、DistilBERT 微调 int8）；PyTorch 2.6.0 + Transformers"],
             ["后端与前端", "Spring Boot 3.2.0；Vue 3.5.13 + Vue Router 4.5.0 + ECharts 5.5.1 + Axios 1.7.9；Vite 5.4.11；Node 22.23.4"],
-            ["Python 环境", "Python 3.11.15（pyarrow、pandas、numpy、onnxruntime、torch 等）"],
+            ["Python 环境", "Python 3.11.15（pyarrow、pandas、numpy、scikit-learn、onnxruntime、torch、transformers、safetensors）"],
             ["容器化", "Docker Compose：backend、frontend、kafka、kafka-init、alert-worker（镜像基于 maven:3.9-eclipse-temurin-21 与 eclipse-temurin:21-jre）"],
-            ["浏览器", "Chrome / Edge（Playwright 无头浏览器逐页验证 18 个页面，0 个 JS 报错）"],
+            ["浏览器", "Chrome / Edge（Playwright 无头浏览器逐页验证 18 个页面）"],
         ],
         font_size=8.5,
         col_align=["c", "l"],

@@ -49,6 +49,7 @@ export default {
   trendSeries: (asin) => get('/data/trend/series', { asin }),
   trendTopProducts: () => get('/data/trend/top-products'),
   sentimentMetrics: () => get('/data/sentiment/metrics'),
+  sentimentBert: () => get('/data/sentiment/bert'),
   sentimentSummary: () => get('/data/sentiment/summary'),
   sentimentMismatches: () => get('/data/sentiment/mismatches'),
   reviewText: (user_id, parent_asin, title) =>

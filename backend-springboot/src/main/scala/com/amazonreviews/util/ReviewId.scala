@@ -9,13 +9,13 @@ import java.security.MessageDigest
  *   base = sha256_hex( user_id || parent_asin || timestamp || title || text )
  *   完全相同的重复记录按持久化顺序追加 _2、_3 …（冲突消歧）
  *
- * 与 python-algorithms/data-collection/backfill_review_id.py 中的 Python 实现逐字节一致：
+ * 与 spark/ReviewIdBackfillJob.scala 的回填实现逐字节一致：
  *   - 字段为 null 时按空串参与拼接
  *   - 分隔符 "||"
  *   - timestamp 为毫秒长整型的十进制字符串
  *
- * 采集阶段（CollectService）生成并持久化到 reviews_clean.review_id 与
- * review_text_features.review_id；Spark 作业与 RAG 构建优先读取该列，
+ * 采集阶段（CollectService）生成并持久化，历史数据由 ReviewIdBackfillJob 回填到
+ * reviews_clean.review_id 与 review_text_features.review_id；Spark 作业与 RAG 构建优先读取该列，
  * 仅在列缺失时用本对象回退生成，保证跨模块 ID 可互相关联。
  */
 object ReviewId {

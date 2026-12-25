@@ -53,3 +53,8 @@ tools/
 downloads/
 *.tgz
 *.zip
+
+# ===== 中间版报告与本机诊断临时文件 =====
+reports/report_v*.docx
+hdfs_diag_test.txt
+数据保护.txt

@@ -50,8 +50,7 @@ const routes = [
   { path: '/compare', meta: { title: '商品对比分析', icon: '⇄' } },
   { path: '/product', meta: { title: '商品详情分析', icon: '◍' } },
   { path: '/user', meta: { title: '用户画像详情', icon: '☺' } },
-  { path: '/jobs', meta: { title: '实验任务', icon: '▶' } },
-    { path: '/sql', meta: { title: 'Hive 数据分析', icon: '⌗' } }
+  { path: '/sql', meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]
 const route = useRoute()
 const currentTitle = computed(() => route.meta.title || '系统总览')

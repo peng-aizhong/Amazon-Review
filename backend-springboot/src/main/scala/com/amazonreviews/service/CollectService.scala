@@ -16,20 +16,7 @@ import org.springframework.stereotype.Service
 import scala.collection.mutable
 import scala.util.Try
 
-/**
- * 数据采集服务（Scala 版，对齐原 python-algorithms/data-collection/collect_electronics_500k.py）。
- *
- * 技术选型：JDK HttpClient 流式下载 + Jackson 流式解析 + Spark 写 Parquet/CSV。
- * 逻辑与 Python 版一致（确定性可复现）：
- *   第一遍：流式统计每个 parent_asin 的评论数
- *   选品：  评论数 ≤ 5000 的商品，按 SHA1(parent_asin) 稳定排序，累加至 50 万条
- *   第二遍：提取入选评论（typed Parquet）+ 内存聚合用户/商品/日特征
- *   元数据：提取入选商品元数据（含 features/description）
- *   导出：  user_features / product_features / daily_product_features / user_product_edges CSV
- *
- * 数据源：McAuley-Lab/Amazon-Reviews-2023 Electronics。
- * 默认走 hf-mirror.com（huggingface.co 直连在本环境不可达）。
- */
+
 @Service
 class CollectService(spark: SparkSession) {
 
@@ -192,31 +179,21 @@ class CollectService(spark: SparkSession) {
       Files.createDirectories(RawDir)
       Files.createDirectories(ProcessedDir)
 
-      // 与 Python check_existing_outputs 一致：产出齐全则跳过
-      val required = Seq(
+      // 直接覆盖：清理上一轮全部输出（含 raw 选中集与 product_metadata），避免 Append 重复写入
+      Seq(
         RawDir.resolve("electronics_reviews_selected.jsonl"),
         RawDir.resolve("electronics_metadata_selected.jsonl"),
         ProcessedDir.resolve("reviews_clean.parquet"),
         ProcessedDir.resolve("review_text_features.parquet"),
         ProcessedDir.resolve("user_product_edges.parquet"),
         ProcessedDir.resolve("product_metadata.parquet"),
-        ProcessedDir.resolve("sampling_manifest.json"))
-      if (required.forall(Files.exists(_))) {
-        status = "skipped"
-        log("产出文件已存在，跳过采集（如需重采请先删除 data/collect/processed）")
-        return "skipped: outputs already exist"
-      }
-
-      // 清理上一轮全部输出（含 product_metadata），避免 Append 重复写入
-      Seq("reviews_clean.parquet", "review_text_features.parquet",
-          "user_product_edges.parquet", "product_metadata.parquet", "sampling_manifest.json")
-        .foreach { n =>
-          val p = ProcessedDir.resolve(n)
-          if (Files.exists(p)) {
-            log(s"清理残留输出 $n")
-            deleteRecursively(p)
-          }
+        ProcessedDir.resolve("sampling_manifest.json")
+      ).foreach { p =>
+        if (Files.exists(p)) {
+          log(s"清理残留输出 ${p.getFileName}")
+          deleteRecursively(p)
         }
+      }
 
       // ---------- 第一遍：统计每个商品的评论数 ----------
       val counts = mutable.Map.empty[String, Int]

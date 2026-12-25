@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>商品 KMeans 分群</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>商品 KMeans 分群</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         :href="'/api/report/clusters.csv' + (selectedCluster !== '' ? '?cluster=' + selectedCluster : '')">导出聚类 CSV</a>
+    </div>
     <div class="cards">
       <div class="card"><div class="num">{{ metrics.selected_k || '-' }}</div><div class="lbl">选定簇数 K</div></div>
       <div class="card"><div class="num">{{ fmt(metrics.silhouette) }}</div><div class="lbl">轮廓系数</div></div>
@@ -63,7 +67,7 @@
         <tbody>
           <tr v-for="r in products" :key="r.parent_asin">
             <td><span class="tag low">#{{ r.cluster_id }} {{ r.cluster_label }}</span></td>
-            <td><span class="pname" :title="r.product_title">{{ r.product_title || r.parent_asin }}</span></td>
+            <td><router-link class="pname" style="color:inherit;text-decoration:none" :title="r.product_title" :to="{ path: '/product', query: { asin: r.parent_asin } }">{{ r.product_title || r.parent_asin }}</router-link></td>
             <td class="dim">{{ r.main_category || '-' }}</td>
             <td>{{ r.review_count }}</td>
             <td>{{ fmt(r.avg_rating) }}</td>

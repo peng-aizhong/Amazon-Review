@@ -1,6 +1,10 @@
 <template>
   <div>
-    <h2>商品趋势预测</h2>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <h2>商品趋势预测</h2>
+      <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:8px 14px;font-size:13px"
+         href="/api/report/trend.csv">导出趋势预测 CSV</a>
+    </div>
     <div class="row">
       <div class="panel">
         <h3>模型性能（真实测试集）</h3>

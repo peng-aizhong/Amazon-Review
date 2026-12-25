@@ -1,6 +1,9 @@
 <template>
   <div>
-    <h2>系统总览</h2>
+    <div class="page-head">
+      <h2>系统总览</h2>
+      <a class="btn-primary export-btn" href="/api/report/markdown">导出分析报告</a>
+    </div>
     <div class="cards">
       <div class="card"><div class="num">{{ ov.total_reviews }}</div><div class="lbl">评论总量</div></div>
       <div class="card"><div class="num">{{ ov.total_products }}</div><div class="lbl">商品数量</div></div>
@@ -74,4 +77,6 @@ onMounted(async () => {
 .card .lbl { font-size: 11.5px; color: var(--text-2); margin-top: 5px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .chart { height: 260px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; }
+.export-btn { text-decoration: none; display: inline-block; font-size: 13px; padding: 8px 16px; }
 </style>

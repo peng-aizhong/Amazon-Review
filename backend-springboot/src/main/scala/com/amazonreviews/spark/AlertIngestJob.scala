@@ -48,4 +48,9 @@ object AlertIngestJob {
     JobUtils.saveAsHive(dedup, "flink_alerts", JobUtils.batchId("alerts"), partitions = 1)
     s"flink_alerts: raw=$rawCount dedup=$dedupCount (input=$path)"
   }
+
+  def main(args: Array[String]): Unit = {
+    val spark = LocalSpark.get("alert-ingest")
+    try println(run(spark)) finally spark.stop()
+  }
 }

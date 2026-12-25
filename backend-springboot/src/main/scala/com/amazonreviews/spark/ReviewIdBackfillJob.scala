@@ -161,4 +161,9 @@ object ReviewIdBackfillJob {
         } else false
       }
       .map(_.getFileName.toString).toList.sorted
+
+  def main(args: Array[String]): Unit = {
+    val spark = LocalSpark.get("review-id-backfill")
+    try println(run(spark)) finally spark.stop()
+  }
 }

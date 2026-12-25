@@ -9,7 +9,7 @@ import org.apache.lucene.store.FSDirectory
 import org.apache.spark.sql.{Row, SparkSession}
 import org.apache.spark.sql.functions._
 
-import com.amazonreviews.spark.JobUtils
+import com.amazonreviews.spark.{JobUtils, LocalSpark}
 import com.amazonreviews.util.ReviewId
 import scala.jdk.CollectionConverters._
 
@@ -349,5 +349,10 @@ object RagCorpusBuilder {
       case s: Seq[_] => s.map(x => if (x == null) "" else x.toString).filter(_.nonEmpty)
       case other => Seq(other.toString).filter(_.nonEmpty)
     }
+  }
+
+  def main(args: Array[String]): Unit = {
+    val spark = LocalSpark.get("rag-corpus-build")
+    try println(run(spark)) finally spark.stop()
   }
 }

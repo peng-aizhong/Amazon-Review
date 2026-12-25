@@ -42,7 +42,7 @@ def write(r):
         "│   └── src/main/scala/com/amazonreviews/\n"
         "│       ├── controller/                # REST 接口（Analysis / Rag / Jobs / Hive …）\n"
         "│       ├── spark/                     # 批处理作业（统计 / 异常 / 重复 / 用户 / 图 / 风险 / 趋势 / 情感 / 聚类）\n"
-        "│       ├── streaming/                 # Kafka + Flink 实时预警（ReplayProducer / FlinkAlertJob）\n"
+        "│       ├── streaming/                 # Kafka + Flink 实时预警（统一 Kafka 生产者 / FlinkAlertJob）\n"
         "│       ├── rag/                       # Lucene 混合检索 + ONNX 句向量 + RAG 编排 + Reranker\n"
         "│       ├── service/                   # CollectService / HiveService\n"
         "│       └── util/ReviewId.scala        # 全局统一 review_id\n"

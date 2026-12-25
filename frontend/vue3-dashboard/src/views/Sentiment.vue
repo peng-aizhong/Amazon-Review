@@ -45,6 +45,39 @@
       </table>
     </div>
 
+    <div class="panel" v-if="bertTest">
+      <h3>预训练语言模型微调 · DistilBERT</h3>
+      <p class="dim" style="margin:6px 0 12px">
+        基座 distilbert-base-uncased（WordPiece 分词 + 二分类头），AdamW(lr=2e-5) 与类别权重平衡、fp16 混合精度训练；
+        与上方 Spark 基线共用商品级 70/15/15 哈希划分。本实验采用子集训练
+        （{{ fmtInt(bertArgs.max_train) }} 条训练 / {{ fmtInt(bertArgs.max_eval) }} 条验证与测试），
+        与上方 67,420 条测试集的全量 TF-IDF 基线样本规模不同，结果用于方法验证与趋势对照。
+      </p>
+      <div class="cards" style="margin-top:0">
+        <div class="card"><div class="num">{{ pct(bertTest.accuracy) }}</div><div class="lbl">Accuracy</div></div>
+        <div class="card"><div class="num">{{ pct(bertTest.macro_f1) }}</div><div class="lbl">Macro-F1</div></div>
+        <div class="card"><div class="num">{{ pct(bertTest.auc) }}</div><div class="lbl">ROC-AUC</div></div>
+        <div class="card"><div class="num mono">{{ fmt(bert.train_sec || bert.elapsed_sec) }} s</div><div class="lbl">模型训练耗时</div></div>
+      </div>
+      <div ref="bertChartRef" class="chart" style="height:210px"></div>
+      <table>
+        <thead>
+          <tr><th>模型</th><th>训练样本</th><th>测试样本</th><th>Accuracy</th><th>Macro-F1</th><th>ROC-AUC</th><th>TN</th><th>FP</th><th>FN</th><th>TP</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>DistilBERT 微调</strong></td>
+            <td>{{ fmtInt(bertArgs.max_train) }}</td>
+            <td>{{ fmtInt(bertArgs.max_eval) }}</td>
+            <td>{{ pct(bertTest.accuracy) }}</td>
+            <td>{{ pct(bertTest.macro_f1) }}</td>
+            <td>{{ pct(bertTest.auc) }}</td>
+            <td>{{ bertTest.tn }}</td><td>{{ bertTest.fp }}</td><td>{{ bertTest.fn }}</td><td>{{ bertTest.tp }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
     <div class="panel">
       <h3>文本预测 ≠ 星级弱标签：高置信度案例</h3>
       <p class="dim" style="margin:6px 0 12px">
@@ -95,7 +128,12 @@ import api from '../api.js'
 const metrics = ref([])
 const summary = ref([])
 const mismatches = ref([])
+const bert = ref({})
 const chartRef = ref(null)
+const bertChartRef = ref(null)
+const bertTest = computed(() => bert.value && bert.value.test ? bert.value.test : null)
+const bertArgs = computed(() => bert.value && bert.value.args ? bert.value.args : {})
+const fmtInt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString() : (v || '—') }
 const expanded = ref({})
 const toggleExpand = async (i) => {
   expanded.value[i] = !expanded.value[i]
@@ -138,13 +176,29 @@ const bestModel = computed(() => metrics.value.length ? modelName(metrics.value[
 
 onMounted(async () => {
   try {
-    const [m, s, cases] = await Promise.all([
-      api.sentimentMetrics(), api.sentimentSummary(), api.sentimentMismatches()
+    const [m, s, cases, b] = await Promise.all([
+      api.sentimentMetrics(), api.sentimentSummary(), api.sentimentMismatches(), api.sentimentBert()
     ])
     metrics.value = arr(m)
     summary.value = arr(s)
     mismatches.value = arr(cases)
+    bert.value = b && b.test ? b : {}
     await nextTick()
+    if (bertChartRef.value && bertTest.value) {
+      const t = bertTest.value
+      echarts.init(bertChartRef.value).setOption({
+        backgroundColor: 'transparent',
+        legend: { textStyle: { color: '#5a6785' } },
+        grid: { left: 50, right: 20, top: 36, bottom: 30 },
+        xAxis: { type: 'category', data: ['DistilBERT 微调（子集）'], axisLabel: { color: '#5a6785' } },
+        yAxis: { type: 'value', min: 0, max: 1, axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
+        series: [
+          { name: 'Macro-F1', type: 'bar', data: [Number(t.macro_f1)], itemStyle: { color: '#4f5df0', borderRadius: [6, 6, 0, 0] } },
+          { name: 'Accuracy', type: 'bar', data: [Number(t.accuracy)], itemStyle: { color: '#f59e0b', borderRadius: [6, 6, 0, 0] } },
+          { name: 'ROC-AUC', type: 'bar', data: [Number(t.auc)], itemStyle: { color: '#10b981', borderRadius: [6, 6, 0, 0] } }
+        ]
+      })
+    }
     if (chartRef.value && metrics.value.length) {
       const rows = metrics.value
       echarts.init(chartRef.value).setOption({

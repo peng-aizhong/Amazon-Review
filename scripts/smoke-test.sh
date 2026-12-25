@@ -6,6 +6,7 @@ endpoints=(
   "/data/overview"
   "/data/users/overview"
   "/data/sentiment/metrics"
+  "/data/sentiment/bert"
   "/data/trend/metrics"
   "/data/clusters/metrics"
   "/data/clusters/profile"

@@ -5,7 +5,7 @@
       <div class="hero-main">
         <div class="hero-eyebrow">KAFKA + FLINK · EVENT-TIME WINDOW ALERTING</div>
         <h2>实时预警与数据接入</h2>
-        <div class="hero-sub">Kafka → Flink 10 秒事件时间窗口 → 四类规则 → 实时 JSONL → 页面每 2 秒刷新</div>
+        <div class="hero-sub">外部实时流 → Kafka → Flink 5 秒事件时间窗口 → 四类规则 → 实时 JSONL → 页面每 2 秒刷新</div>
       </div>
       <div class="hero-actions">
         <a class="export-btn" href="/api/report/alerts.csv">导出预警 CSV</a>
@@ -22,19 +22,20 @@
       <div class="st"><span>页面最后刷新</span><b>{{ lastRefresh || '—' }}</b></div>
     </div>
 
-    <!-- 方案 A + B：实时数据接入 -->
-    <div class="section-title"><span class="st-bar"></span>实时数据接入<span class="st-pill">外部真实流 + 手动上报</span></div>
+    <!-- 真实外部实时流接入 -->
+    <div class="section-title"><span class="st-bar"></span>真实外部实时流<span class="st-pill">Wikimedia EventStreams · SSE</span></div>
     <div class="ingest-row">
       <div class="panel live-panel">
         <div class="panel-head">
-          <h3>方案 A · Hacker News 真实外部实时流</h3>
+          <h3>真实外部实时流 · Wikimedia EventStreams</h3>
           <span class="live-badge" :class="{ on: live.running }">{{ live.running ? '运行中' : '已停止' }}</span>
         </div>
-        <p class="panel-desc">增量轮询 Hacker News 官方 Firebase API（无需密钥），把持续产生的真实英文评论映射为事件写入 Kafka topic <code>amazon-reviews-replay</code>，由 Flink 实时窗口分析。</p>
-        <div class="live-metrics">
-          <div><span>已拉取条目</span><b>{{ n(live.items_polled) }}</b></div>
+        <p class="panel-desc">直连 Wikimedia 官方 SSE 实时编辑流（约 20~30 条/秒，无需密钥），把真实新事件映射为同结构消息写入 Kafka topic <code>amazon-reviews-replay</code>，由 Flink 实时窗口分析并自动刷新预警；可用 <code>LIVE_SOURCE=hn</code> 切换为 Hacker News 低速备选源。</p>
+        <div class="live-metrics four">
+          <div><span>已处理条目</span><b>{{ n(live.items_polled) }}</b></div>
           <div><span>已推送 Kafka</span><b>{{ n(live.events_sent) }}</b></div>
-          <div><span>最新 item_id</span><b>{{ n(live.last_item_id) }}</b></div>
+          <div><span>实时速率（条/秒）</span><b>{{ fmt(live.events_per_sec) }}</b></div>
+          <div><span>最近事件时间</span><b>{{ lastEventTime }}</b></div>
         </div>
         <div class="btn-row">
           <button class="btn-primary" :disabled="live.running" @click="toggleLive(true)">启动实时流</button>
@@ -42,30 +43,12 @@
           <span class="demo-tip" v-if="live.last_error">最近异常：{{ live.last_error }}</span>
         </div>
       </div>
-      <div class="panel manual-panel">
-        <div class="panel-head">
-          <h3>方案 B · 实时评论上报</h3>
-          <span class="mini-badge">手动提交 / 突发压测</span>
-        </div>
-        <div class="form-grid">
-          <label>用户 ID<input v-model="form.user_id" placeholder="如 live_user_01" /></label>
-          <label>商品 / 主题 ID<input v-model="form.parent_asin" placeholder="如 LIVE_DEMO" /></label>
-          <label>评分<select v-model.number="form.rating"><option :value="1">1 星</option><option :value="2">2 星</option><option :value="3">3 星</option><option :value="4">4 星</option><option :value="5">5 星</option></select></label>
-          <label class="full">评论内容<input v-model="form.text" placeholder="输入一条新评论，提交后约 10 秒在下方预警列表可见" /></label>
-        </div>
-        <div class="btn-row">
-          <button class="btn-primary" @click="submitOne">发送一条</button>
-          <button @click="submitBurst(20)">突发压测 20 条（低分）</button>
-          <button @click="submitBurst(20, 1)">单用户刷屏 20 条</button>
-          <span class="demo-tip" v-if="msg">{{ msg }}</span>
-        </div>
-      </div>
     </div>
 
     <div class="demo-bar">
       <button @click="runReplay">历史回放（5 万条）</button>
       <button @click="load">刷新预警</button>
-      <span class="dim">历史回放使用 Amazon 2023 快照；上方两个入口产生与旧数据集不同的新数据</span>
+      <span class="dim">历史回放使用 Amazon 2023 快照；上方实时流持续接入与旧数据集不同的真实新数据</span>
     </div>
 
     <!-- 实时分析可视化 -->
@@ -132,8 +115,8 @@ import { alertTypeText, alertLvText, alertDesc } from '../labels.js'
 
 const alerts = ref([])
 const flinkStats = ref({})
-const live = ref({ running: false, items_polled: 0, events_sent: 0, last_item_id: 0, last_error: '' })
-const form = ref({ user_id: 'live_user_01', parent_asin: 'LIVE_BURST', rating: 1, text: '' })
+const live = ref({ running: false, items_polled: 0, events_sent: 0, events_per_sec: 0, last_event_at: 0, last_error: '' })
+const lastEventTime = computed(() => live.value.last_event_at ? new Date(Number(live.value.last_event_at)).toLocaleTimeString() : '—')
 const filterType = ref('')
 const filterLevel = ref('')
 const msg = ref('')
@@ -217,29 +200,8 @@ async function toggleLive(on) {
   try {
     const r = on ? await api.liveStart() : await api.liveStop()
     if (r && r.live) live.value = r.live
-    msg.value = on ? '已启动 Hacker News 实时流' : '已停止'
+    msg.value = on ? '已启动真实外部实时流' : '已停止'
   } catch (e) { msg.value = e.message }
-}
-
-async function submitOne() {
-  msg.value = '发送中…'
-  try {
-    const r = await api.streamReview(form.value)
-    msg.value = `已写入 Kafka（${r.parent_asin}），约 10 秒后触发窗口预警`
-    form.value.text = ''
-    load()
-  } catch (e) { msg.value = '发送失败：' + (e.message || 'Kafka 不可用') }
-}
-
-async function submitBurst(count, fixedUser = null) {
-  msg.value = '压测发送中…'
-  try {
-    const body = { parent_asin: form.value.parent_asin || 'LIVE_BURST', count, rating: form.value.rating }
-    if (fixedUser) body.user_id = form.value.user_id || 'burst_user'
-    const r = await api.streamBurst(body)
-    msg.value = `已发送 ${r.sent} 条实时评论，等待 Flink 窗口触发`
-    load()
-  } catch (e) { msg.value = '发送失败：' + (e.message || 'Kafka 不可用') }
 }
 
 onMounted(() => {
@@ -272,8 +234,8 @@ onBeforeUnmount(() => { if (timer.value) clearInterval(timer.value) })
 .section-title { font-size: 15px; font-weight: 750; display: flex; align-items: center; gap: 9px; }
 .st-bar { width: 4px; height: 16px; border-radius: 3px; background: var(--grad); }
 .st-pill { font-size: 10.5px; font-weight: 600; color: var(--brand); background: rgba(79,93,240,.09); border: 1px solid rgba(79,93,240,.18); padding: 2px 9px; border-radius: 999px; }
-.ingest-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.live-panel, .manual-panel { margin-bottom: 0; }
+.ingest-row { display: grid; grid-template-columns: 1fr; gap: 14px; }
+.live-panel { margin-bottom: 0; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .panel h3 { margin: 0; font-size: 13.5px; }
 .live-badge { font-size: 10.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; color: #64748b; }
@@ -281,7 +243,7 @@ onBeforeUnmount(() => { if (timer.value) clearInterval(timer.value) })
 .mini-badge { font-size: 10.5px; color: var(--text-3); background: var(--bg-soft); padding: 3px 9px; border-radius: 999px; }
 .panel-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.65; margin: 0 0 10px; }
 .panel-desc code { font-family: var(--mono); color: var(--brand); background: #eef0ff; padding: 1px 5px; border-radius: 4px; }
-.live-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+.live-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .live-metrics div { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; display: flex; flex-direction: column; }
 .live-metrics span { font-size: 10.5px; color: var(--text-3); }
 .live-metrics b { font-size: 16px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -289,10 +251,6 @@ onBeforeUnmount(() => { if (timer.value) clearInterval(timer.value) })
 .btn-primary { background: var(--grad); border: none; color: #fff; font-weight: 650; }
 .btn-primary:hover { filter: brightness(1.08); color: #fff; border: none; }
 .demo-tip { color: var(--brand); font-size: 11.5px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr 90px; gap: 8px; margin-bottom: 10px; }
-.form-grid label { font-size: 11px; color: var(--text-2); display: flex; flex-direction: column; gap: 3px; }
-.form-grid label.full { grid-column: 1 / -1; }
-.form-grid input, .form-grid select { width: 100%; padding: 5px 8px; font-size: 12px; }
 .demo-bar { display: flex; gap: 10px; align-items: center; margin: 0; flex-wrap: wrap; }
 .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .row3 .panel { margin-bottom: 0; }

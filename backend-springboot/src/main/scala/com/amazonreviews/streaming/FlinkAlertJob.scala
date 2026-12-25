@@ -119,8 +119,8 @@ object FlinkAlertJob {
 
     val raw: DataStream[String] = env.fromSource(
       source,
-      WatermarkStrategy.forBoundedOutOfOrderness[String](Duration.ofSeconds(5))
-        .withIdleness(Duration.ofSeconds(10))
+      WatermarkStrategy.forBoundedOutOfOrderness[String](Duration.ofSeconds(1))
+        .withIdleness(Duration.ofSeconds(3))
         .withTimestampAssigner(new SerializableTimestampAssigner[String] {
           override def extractTimestamp(e: String, recTs: Long): Long = {
             try {
@@ -150,8 +150,8 @@ object FlinkAlertJob {
 
     // 事件时间必须用演示 event_timestamp，不能再被原始 timestamp 覆盖
     val withWm: DataStream[ReviewEvent] = events.assignTimestampsAndWatermarks(
-      WatermarkStrategy.forBoundedOutOfOrderness[ReviewEvent](Duration.ofSeconds(5))
-        .withIdleness(Duration.ofSeconds(10))
+      WatermarkStrategy.forBoundedOutOfOrderness[ReviewEvent](Duration.ofSeconds(1))
+        .withIdleness(Duration.ofSeconds(3))
         .withTimestampAssigner(new SerializableTimestampAssigner[ReviewEvent] {
           override def extractTimestamp(e: ReviewEvent, r: Long): Long = e.event_timestamp
         }))
@@ -160,10 +160,10 @@ object FlinkAlertJob {
       withWm.keyBy((e: ReviewEvent) => e.parent_asin)
 
     val windowed: WindowedStream[ReviewEvent, String, TimeWindow] =
-      // 演示用 10 秒事件时间滚动窗口；叠加 3 秒处理时间定时触发，
+      // 演示用 5 秒事件时间滚动窗口；叠加 1 秒处理时间定时触发，
       // 保证低流量/空闲流下告警也能及时产出（重复触发由 alert_id 状态去重拦截）
-      keyed.window(TumblingEventTimeWindows.of(Time.seconds(10)))
-        .trigger(ContinuousProcessingTimeTrigger.of(Time.seconds(3)))
+      keyed.window(TumblingEventTimeWindows.of(Time.seconds(5)))
+        .trigger(ContinuousProcessingTimeTrigger.of(Time.seconds(1)))
 
     val alerts: DataStream[WindowAlert] =
       windowed.process(new AlertProcessFunction())

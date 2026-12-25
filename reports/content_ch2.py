@@ -371,15 +371,15 @@ def write(r):
     r.h2("2.5　实时流处理与窗口预警")
     r.h3("2.5.1　链路设计")
     r.p(
-        "为覆盖流式处理能力，项目实现了“多源实时接入 → Kafka → Flink 事件时间窗口 → 告警落盘/入库 → Web 展示”的链路。"
-        "生产者侧提供三类入口（共用同一 Kafka topic amazon-reviews-replay，3 分区，消息结构一致）："
-        "① ReplayProducer 从 reviews 表按 timestamp 排序读取前 50,000 条历史评论，按 1,000 条/秒限速回放并生成连续 event_timestamp；"
-        "② LiveStreamProducer 增量轮询 Hacker News 官方 Firebase API，把持续产生的真实英文评论映射为同结构事件写入 Kafka"
-        "（event_timestamp 取真实到达时刻），用于证明“真实外部新数据 → 实时处理 → 可视化”链路；"
-        "③ StreamIngestController 提供 POST /api/stream/review 与 /api/stream/burst，供前端表单上报与突发压测。"
+        "为覆盖流式处理能力，项目实现了“真实外部实时流/历史回放 → Kafka → Flink 事件时间窗口 → 告警落盘/入库 → Web 展示”的链路。"
+        "生产者侧有两类入口（共用同一 Kafka topic amazon-reviews-replay，3 分区，消息结构一致）："
+        "① LiveStreamProducer 直连 Wikimedia EventStreams 官方 SSE 实时编辑流（约 20~30 条/秒，无需密钥），"
+        "将过滤后的真实新事件映射为同结构消息写入 Kafka（作者→user_id、域名→parent_asin、编辑说明→text、"
+        "简易英文情感词典→rating、到达时刻→event_timestamp），可通过环境变量 LIVE_SOURCE=hn 切换为 Hacker News 低速备选源；"
+        "② ReplayProducer 从 reviews 表按 timestamp 排序读取前 50,000 条历史评论，按 1,000 条/秒限速回放并生成连续 event_timestamp。"
         "FlinkAlertJob 以 KafkaSource 消费（earliest 起读，消费组 flink-alert-g0，并行度 1），"
-        "把 event_timestamp 作为事件时间并设置 5 秒乱序容忍水位线、10 秒空闲检测，按 parent_asin 分组进入 10 秒滚动事件时间窗口，"
-        "叠加 3 秒处理时间定时触发，保证低流量/空闲流下也能及时产出告警；窗口内聚合评论量、平均评分、低评分率、异常文本数与单用户最大评论数，"
+        "把 event_timestamp 作为事件时间并设置 1 秒乱序容忍水位线、3 秒空闲检测，按 parent_asin 分组进入 5 秒滚动事件时间窗口，"
+        "叠加 1 秒处理时间定时触发，保证高吞吐与低流量下都能低延迟产出告警；窗口内聚合评论量、平均评分、低评分率、异常文本数与单用户最大评论数，"
         "触发四类预警规则；告警经状态去重后写入 JSONL，并可由 AlertIngestJob 落入 flink_alerts 表供 Web 端读取。链路组件与配置如表 2-10 所示。"
     )
     r.table(
@@ -387,12 +387,12 @@ def write(r):
         ["组件", "配置/实现", "说明"],
         [
             ["ReplayProducer", "读取 reviews 前 50,000 条（ORDER BY timestamp），1,000 条/秒写入", "历史回放；生成连续 event_timestamp（约 +5 ms）压缩时间轴"],
-            ["LiveStreamProducer", "增量轮询 Hacker News Firebase API，每 2 s 拉取最多 40 条新 item", "真实外部实时流；作者→user_id、评论→text、简单英文情感→rating、到达时刻→event_timestamp"],
-            ["StreamIngestController", "POST /api/stream/review、/api/stream/burst", "前端手动上报与突发压测；event_timestamp 取服务端当前毫秒"],
-            ["Kafka", "本机 3.7.0（Zookeeper 单节点）/ Docker 备选 3.9.1 KRaft，topic amazon-reviews-replay，3 分区", "消息字段：user_id、parent_asin、rating、text、title、timestamp、event_timestamp"],
-            ["FlinkAlertJob", "Flink 1.20.0；KafkaSource earliest；水位线 5 s + 空闲 10 s；10 s 滚动事件时间窗口 + 3 s 处理时间定时触发；keyBy(parent_asin)", "窗口内计算评论量、平均分、低评分率、异常文本数、单用户最大评论数"],
+            ["LiveStreamProducer", "直连 Wikimedia EventStreams SSE（https://stream.wikimedia.org/v2/stream/recentchange），需带 User-Agent", "真实外部实时流，约 20~30 条/秒；过滤机器人与空评论后约 6~7 条/秒写入 Kafka"],
+            ["StreamIngestController", "POST /api/stream/live/start|stop、GET /live/status|/status", "启停实时流并暴露拉取/推送计数与实时速率"],
+            ["Kafka", "本机 3.7.0（Zookeeper 单节点）/ Docker 备选 3.9.1 KRaft，topic amazon-reviews-replay，3 分区", "消息字段：user_id、parent_asin、rating、text、title、timestamp、event_timestamp、source"],
+            ["FlinkAlertJob", "Flink 1.20.0；KafkaSource earliest；水位线 1 s + 空闲 3 s；5 s 滚动事件时间窗口 + 1 s 处理时间定时触发；keyBy(parent_asin)", "窗口内计算评论量、平均分、低评分率、异常文本数、单用户最大评论数"],
             ["状态与容错", "Checkpoint 10 s（EXACTLY_ONCE），最小间隔 5 s，超时 60 s；取消时保留状态", "ValueState 保存已发送 alert_id 实现去重"],
-            ["输出", "flink_alerts.jsonl 另加 AlertIngestJob 写入 flink_alerts 表", "JSONL 告警字段：alert_id、parent_asin、window_start/end、review_count、avg_rating、low_rating_ratio、anomaly_count、alert_type、alert_level、alert_description"],
+            ["输出", "flink_alerts.jsonl + flink_alert_stats.json；AlertIngestJob 写入 flink_alerts 表", "JSONL 告警字段：alert_id、parent_asin、window_start/end、review_count、avg_rating、low_rating_ratio、anomaly_count、alert_type、alert_level、alert_description"],
         ],
         font_size=8,
         col_align=["l", "l", "l"],
@@ -420,7 +420,7 @@ def write(r):
     )
     r.code(
         "代码2-5　Flink 事件时间窗口与预警规则（FlinkAlertJob 节选）",
-        "// 水位线：允许 5 秒乱序；按 parent_asin 分组进入 10 秒滚动窗口\n"
+        "// 水位线：允许 1 秒乱序 + 3 秒空闲；按 parent_asin 分组进入 5 秒滚动窗口\n"
         "val wm = WatermarkStrategy.forBoundedOutOfOrderness[ReviewEvent](Duration.ofSeconds(5))\n"
         "  .withIdleness(Duration.ofSeconds(10))\n"
         "val alerts = source.assignTimestampsAndWatermarks(wm)\n"
@@ -467,30 +467,27 @@ def write(r):
 
     r.h3("2.5.4　实时接入验证与口径边界")
     r.p(
-        "为验证“与历史快照不同的新数据”能实时完成处理与可视化，系统做了两组端到端测试："
-        "① 方案 A：启动 LiveStreamProducer 后，Hacker News 实时流持续把新评论写入 Kafka（实测运行中 last_item_id 持续增长，"
-        "events_sent 从 0 增至 2 并继续增加）；由于该站点新评论产生速率约为每 10 秒 1～2 条，单靠外部流难以在短时间内触发"
-        "“窗口评论 ≥15 条”的阈值。② 方案 B：通过 POST /api/stream/burst 向 parent_asin=LIVE_FINAL_TEST 连续发送 20 条 1 星评论，"
-        "约 7 秒后 Flink 窗口产出 2 条告警（burst/medium，low_rating_ratio/high，low_rating_ratio=1.00），"
-        "flink_alerts.jsonl 由 4,989 行增至 4,991 行，/alert 页面 2 秒轮询自动显示新告警，"
-        "/api/data/flink/stats 同步返回 events_processed、alerts_emitted、throughput_events_per_sec 等指标。"
+        "为验证“与历史快照不同的真实新数据”能低延迟完成处理与可视化，启动 LiveStreamProducer 直连 Wikimedia EventStreams SSE："
+        "运行 30 秒内累计推送 196 条真实事件（约 6.6 条/秒，无报错），Flink 5 秒窗口与 1 秒定时触发持续产出告警，"
+        "例如 WM_www.wikidata.org 在 5 秒窗口内出现 17～27 条编辑事件，触发 burst/medium 与 user_burst/medium，"
+        "窗口延迟 window_lag_ms 约 −2～10 ms（几乎实时）；/alert 页面每 2 秒轮询自动显示新告警，"
+        "/api/data/flink/stats 同步返回 events_processed、alerts_emitted、alerts_deduplicated、throughput_events_per_sec 等指标。"
         "实时接入接口与用途如表 2-13 所示。"
     )
     r.table(
         "表2-13　实时数据接入接口",
         ["接口", "方法", "用途", "数据去向"],
         [
-            ["/api/stream/review", "POST", "提交单条实时评论（user_id、parent_asin、rating、text）", "Kafka amazon-reviews-replay"],
-            ["/api/stream/burst", "POST", "批量突发评论（count、rating、可选固定 user_id），用于窗口规则演示", "Kafka amazon-reviews-replay"],
-            ["/api/stream/live/start、/live/stop、/live/status", "POST/GET", "启停 Hacker News 实时流并查看拉取/推送计数", "Kafka amazon-reviews-replay"],
-            ["/api/stream/status、/api/data/flink/stats", "GET", "接入总览与 Flink 实时吞吐、窗口数、去重数、延迟指标", "flink_alert_stats.json"],
+            ["/api/stream/live/start、/api/stream/live/stop", "POST", "启停真实外部实时流（默认 Wikimedia SSE，LIVE_SOURCE=hn 可切 HN）", "Kafka amazon-reviews-replay"],
+            ["/api/stream/live/status、/api/stream/status", "GET", "实时流运行状态、已处理/已推送计数、实时速率与 Kafka 配置", "LiveStreamStatus 运行期指标"],
+            ["/api/data/flink/stats", "GET", "Flink 实时事件数、窗口数、告警数、去重数、吞吐与延迟", "flink_alert_stats.json"],
         ],
         font_size=8,
         col_align=["l", "c", "l", "l"],
     )
     r.p(
         "口径边界：Amazon 官方 Product Advertising API 5.0 不提供评论正文，直接爬取评论页违反服务条款且不稳定，"
-        "因此本系统不宣称直连 Amazon 实时评论；方案 A 使用 Hacker News 官方公开 API 作为真实外部实时数据源，"
-        "并将其文本经简易英文情感词典映射到 1～5 星评分（仅作规则演示，不等同于 Amazon 真实评分或刷评标签）。"
-        "方案 B 的数据由用户在页面上亲自提交，适合答辩现场可控复现。两者的处理、预警与可视化链路与历史回放完全一致。"
+        "因此本系统不宣称直连 Amazon 实时评论；本模块使用 Wikimedia EventStreams 官方公开实时流作为真实外部数据源，"
+        "按域名聚合编辑事件以复现窗口预警规则，并用简易英文情感词典把文本映射到 1～5 星评分"
+        "（仅作规则演示，不等同于 Amazon 真实评分或刷评标签）。其 Kafka → Flink → 可视化链路与历史回放完全一致。"
     )

@@ -1,7 +1,7 @@
 package com.amazonreviews.controller
 
 import com.amazonreviews.entity.ApiResponse
-import com.amazonreviews.streaming.{LiveStreamProducer, LiveStreamStatus, StreamProducer}
+import com.amazonreviews.streaming.{FlinkJobSupervisor, LiveStreamProducer, LiveStreamStatus, StreamProducer}
 import org.springframework.web.bind.annotation._
 
 /**
@@ -18,12 +18,21 @@ import org.springframework.web.bind.annotation._
 class StreamIngestController {
 
   @PostMapping(Array("/live/start"))
-  def startLive(): String = ApiResponse.ok(
-    ApiResponse.obj(("live", LiveStreamProducer.start())))
+  def startLive(): String = {
+    if (!LiveStreamStatus.running) {
+      // 每次启动从 0 刷新累计告警，并自动拉起 Flink 消费作业使页面全部指标联动
+      FlinkJobSupervisor.resetData()
+      FlinkJobSupervisor.startFlink()
+    }
+    ApiResponse.ok(ApiResponse.obj(("live", LiveStreamProducer.start())))
+  }
 
   @PostMapping(Array("/live/stop"))
-  def stopLive(): String = ApiResponse.ok(
-    ApiResponse.obj(("live", LiveStreamProducer.stop())))
+  def stopLive(): String = {
+    val state = LiveStreamProducer.stop()
+    FlinkJobSupervisor.stopFlink()
+    ApiResponse.ok(ApiResponse.obj(("live", state)))
+  }
 
   @GetMapping(Array("/live/status"))
   def liveStatus(): String = ApiResponse.ok(ApiResponse.obj(("live", LiveStreamStatus.toJson)))

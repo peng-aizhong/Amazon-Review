@@ -490,6 +490,26 @@ class AnalysisController(hive: HiveService) {
     ApiResponse.ok("[" + items.map(rowJson).mkString(",") + "]")
   }
 
+  /** Flink 实时作业运行指标（flink_alert_stats.json） */
+  @GetMapping(Array("/flink/stats"))
+  def flinkStats(): String = {
+    val p = sys.props.get("flink.alert.stats.path")
+      .orElse(sys.env.get("FLINK_ALERT_STATS_PATH"))
+      .orElse(sys.env.get("AMAZON_OUTPUT_DIR").map(d => s"$d/flink_alert_stats.json"))
+      .filter(x => new java.io.File(x).exists)
+      .getOrElse {
+        val defaults = Seq(
+          "D:\\AmazonReviews\\data\\model_output\\flink_alert_stats.json",
+          "D:\\AmazonReviews\\data\\analysis\\output\\flink_alert_stats.json")
+        defaults.find(x => new java.io.File(x).exists).getOrElse(defaults.head)
+      }
+    val json = try {
+      val src = scala.io.Source.fromFile(p, "UTF-8")
+      try src.mkString.trim finally src.close()
+    } catch { case _: Exception => "{}" }
+    ApiResponse.ok(if (json.startsWith("{")) json else "{}")
+  }
+
   // ---------- 实验七 趋势 ----------
   @GetMapping(Array("/trend/metrics"))
   def trendMetrics(): String = {

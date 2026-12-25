@@ -20,7 +20,8 @@ class StreamIngestController {
   @PostMapping(Array("/live/start"))
   def startLive(): String = {
     if (!LiveStreamStatus.running) {
-      // 每次启动从 0 刷新累计告警，并自动拉起 Flink 消费作业使页面全部指标联动
+      // 一键联动：确保 Kafka/Zookeeper 就绪 → 从 0 刷新累计告警 → 自动拉起 Flink 消费作业
+      FlinkJobSupervisor.ensureKafka()
       FlinkJobSupervisor.resetData()
       FlinkJobSupervisor.startFlink()
     }

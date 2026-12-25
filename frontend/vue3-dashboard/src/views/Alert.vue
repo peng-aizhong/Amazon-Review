@@ -278,10 +278,10 @@ async function runReplay() {
 }
 
 async function toggleLive(on) {
-  msg.value = on ? '启动实时流中…（累计数据清零并自动拉起 Flink）' : '停止实时流…'
+  msg.value = on ? '启动实时流中…（自动拉起 Kafka/Flink，累计从 0 开始）' : '停止实时流…'
   try {
     if (on) {
-      // 启动前前端立即归零，后端同步清空 JSONL 并自动拉起 FlinkAlertJob
+      // 启动前前端立即归零，后端同步确保 Kafka 就绪、清空 JSONL 并自动拉起 FlinkAlertJob
       stats.value = { total: 0, recent_60s: 0, type_dist: [], level_dist: [], top_asins: [], timeline: [] }
       alerts.value = []
       flinkStats.value = {}

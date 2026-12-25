@@ -265,7 +265,7 @@ review_id = sha256_hex(user_id || parent_asin || timestamp || title || text)
 ```
 
 - 采集阶段（`CollectService`）生成并持久化到 `reviews_clean.review_id` / `review_text_features.review_id`；
-- 已有 50 万条数据用 `python-algorithms/data-collection/backfill_review_id.py` 回填到
+- 已有 50 万条数据用 `POST /api/jobs/run?job=review_id_backfill（ReviewIdBackfillJob.scala）` 回填到
   `data/collect/processed/`（494,476 个唯一内容 + 5,524 条消歧）：
   - 4,638 组完全相同的重复记录被 `_2/_3` 区分；
   - `review_text_features` 与 `reviews_clean` 按行一一对应；

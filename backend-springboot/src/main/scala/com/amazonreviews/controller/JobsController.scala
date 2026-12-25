@@ -29,6 +29,7 @@ class JobsController(spark: SparkSession) {
   private val status = new ConcurrentHashMap[String, java.util.Map[String, String]]()
 
   private val Jobs: Map[String, SparkSession => String] = Map(
+    "review_id_backfill" -> ReviewIdBackfillJob.run,
     "review_stats" -> ReviewStatsJob.run,
     "anomaly" -> AnomalyDetectionJob.run,
     "duplicate" -> DuplicateReviewJob.run,

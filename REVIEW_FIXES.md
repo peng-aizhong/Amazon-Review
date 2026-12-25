@@ -9,7 +9,7 @@
 - **规则**（唯一实现 `com.amazonreviews.util.ReviewId`）：
   `review_id = sha256_hex(user_id || parent_asin || timestamp || title || text)`；
   完全相同的重复内容按数据顺序追加 `_2`、`_3`。
-- **数据回填**：`python-algorithms/data-collection/backfill_review_id.py`
+- **数据回填**：`ReviewIdBackfillJob.scala`（POST /api/jobs/run?job=review_id_backfill）
   把 `processed_bak` 的完整数据回填后写入 `data/collect/processed/`（现为主数据目录，`processed_bak` 保留作备份）。
   - 500,000 行 → 494,476 个唯一内容 + 4,638 组重复（5,524 条以 `_2/_3` 消歧）；
   - `review_text_features` 与 `reviews_clean` 逐行对齐并写入同一 `review_id`。

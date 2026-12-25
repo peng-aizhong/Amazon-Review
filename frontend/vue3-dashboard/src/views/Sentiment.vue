@@ -20,31 +20,6 @@
       </div>
     </div>
 
-    <div class="panel">
-      <h3>测试集模型对比</h3>
-      <div ref="chartRef" class="chart"></div>
-      <table>
-        <thead>
-          <tr>
-            <th>模型</th><th>Accuracy</th><th>Macro-F1</th>
-            <th>负面 Recall</th><th>负面 PR-AUC</th><th>ROC-AUC</th>
-            <th>TN</th><th>FP</th><th>FN</th><th>TP</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in metrics" :key="r.model">
-            <td><strong>{{ modelName(r.model) }}</strong></td>
-            <td>{{ pct(r.accuracy) }}</td>
-            <td>{{ pct(r.macro_f1) }}</td>
-            <td>{{ pct(r.recall_negative) }}</td>
-            <td>{{ pct(r.pr_auc) }}</td>
-            <td>{{ pct(r.roc_auc) }}</td>
-            <td>{{ r.tn }}</td><td>{{ r.fp }}</td><td>{{ r.fn }}</td><td>{{ r.tp }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
     <div class="panel" v-if="bertTest">
       <h3>预训练语言模型微调 · DistilBERT</h3>
       <p class="dim" style="margin:6px 0 12px">
@@ -73,6 +48,31 @@
             <td>{{ pct(bertTest.macro_f1) }}</td>
             <td>{{ pct(bertTest.auc) }}</td>
             <td>{{ bertTest.tn }}</td><td>{{ bertTest.fp }}</td><td>{{ bertTest.fn }}</td><td>{{ bertTest.tp }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h3>测试集模型对比</h3>
+      <div ref="chartRef" class="chart"></div>
+      <table>
+        <thead>
+          <tr>
+            <th>模型</th><th>Accuracy</th><th>Macro-F1</th>
+            <th>负面 Recall</th><th>负面 PR-AUC</th><th>ROC-AUC</th>
+            <th>TN</th><th>FP</th><th>FN</th><th>TP</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in metrics" :key="r.model">
+            <td><strong>{{ modelName(r.model) }}</strong></td>
+            <td>{{ pct(r.accuracy) }}</td>
+            <td>{{ pct(r.macro_f1) }}</td>
+            <td>{{ pct(r.recall_negative) }}</td>
+            <td>{{ pct(r.pr_auc) }}</td>
+            <td>{{ pct(r.roc_auc) }}</td>
+            <td>{{ r.tn }}</td><td>{{ r.fp }}</td><td>{{ r.fn }}</td><td>{{ r.tp }}</td>
           </tr>
         </tbody>
       </table>

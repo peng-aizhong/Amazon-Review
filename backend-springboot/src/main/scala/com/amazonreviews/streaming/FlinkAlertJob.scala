@@ -61,15 +61,41 @@ object FlinkAlertJob {
     val alertsRaw = new java.util.concurrent.atomic.AtomicLong(0)
     val alertsEmitted = new java.util.concurrent.atomic.AtomicLong(0)
     val alertsDedup = new java.util.concurrent.atomic.AtomicLong(0)
-    val lagSum = new java.util.concurrent.atomic.AtomicLong(0)
-    val lagCnt = new java.util.concurrent.atomic.AtomicLong(0)
     val startedAt = System.currentTimeMillis()
+    // 滚动指标：吞度量取最近 10 秒，窗口延迟取最近 200 条告警，
+    // 避免历史回放/积压事件把实时指标拉偏。
+    private val recentEvents = new java.util.concurrent.ConcurrentLinkedQueue[Array[Long]]()
+    private val recentLags = new java.util.concurrent.ConcurrentLinkedQueue[Array[Long]]()
+
+    def recordEvents(cnt: Long): Unit = {
+      recentEvents.add(Array(System.currentTimeMillis(), cnt))
+      while (recentEvents.size() > 2000) recentEvents.poll()
+    }
+    def recordLag(lag: Long): Unit = {
+      recentLags.add(Array(System.currentTimeMillis(), lag))
+      while (recentLags.size() > 2000) recentLags.poll()
+    }
 
     def toJson(elapsedOverrideMs: Long = -1L): String = {
       val elapsed = if (elapsedOverrideMs >= 0) elapsedOverrideMs
                     else math.max(1L, System.currentTimeMillis() - startedAt)
-      val secs = elapsed / 1000.0
-      val lagAvg = if (lagCnt.get() == 0) 0.0 else lagSum.get().toDouble / lagCnt.get()
+      val cutoff = System.currentTimeMillis() - 10000L
+      var recentSum = 0L
+      val it = recentEvents.iterator()
+      while (it.hasNext) {
+        val e = it.next()
+        if (e(0) >= cutoff) recentSum += e(1)
+        else recentEvents.remove(e)
+      }
+      var lagSum = 0L
+      var lagCnt = 0L
+      val lagIt = recentLags.iterator()
+      while (lagIt.hasNext) {
+        val e = lagIt.next()
+        if (e(0) >= cutoff) { lagSum += e(1); lagCnt += 1 }
+        else recentLags.remove(e)
+      }
+      val lagAvg = if (lagCnt == 0) 0.0 else lagSum.toDouble / lagCnt
       val m = new ObjectMapper()
       val n = m.createObjectNode()
       n.put("events_processed", events.get())
@@ -78,7 +104,7 @@ object FlinkAlertJob {
       n.put("alerts_emitted", alertsEmitted.get())
       n.put("alerts_deduplicated", alertsDedup.get())
       n.put("elapsed_ms", elapsed)
-      n.put("throughput_events_per_sec", events.get() / secs)
+      n.put("throughput_events_per_sec", recentSum / 10.0)
       n.put("avg_window_lag_ms", lagAvg)
       m.writeValueAsString(n)
     }
@@ -106,7 +132,9 @@ object FlinkAlertJob {
       .setBootstrapServers(Bootstrap)
       .setTopics(Topic)
       .setGroupId("flink-alert-g0")
-      .setStartingOffsets(OffsetsInitializer.earliest())
+      // 实时消费者从最新 offset 起读，避免重启时把历史积压全部重放；
+      // 历史回放由 POST /api/jobs/run?job=replay 显式触发（先启动 Flink 再回放）。
+      .setStartingOffsets(OffsetsInitializer.latest())
       .setValueOnlyDeserializer(new SimpleStringSchema())
       .build()
 
@@ -139,6 +167,9 @@ object FlinkAlertJob {
         val orig = n.path("timestamp").asLong(0L)
         val evt = if (n.hasNonNull("event_timestamp")) n.path("event_timestamp").asLong(orig)
         else orig
+        // 每条 Kafka 消息只计一次事件，避免窗口多次触发重复统计吞吐
+        FlinkAlertJob.AlertStats.events.incrementAndGet()
+        FlinkAlertJob.AlertStats.recordEvents(1L)
         ReviewEvent(
           n.path("user_id").asText(""),
           n.path("parent_asin").asText(""),
@@ -316,26 +347,31 @@ class AlertProcessFunction
     val wStart = ctx.window.getStart
     val wEnd = ctx.window.getEnd
     FlinkAlertJob.AlertStats.windows.incrementAndGet()
-    FlinkAlertJob.AlertStats.events.addAndGet(reviewCount.toLong)
 
     def alert(t: String, level: String, desc: String): Unit = {
       val now = ctx.currentProcessingTime()
       val alertId = s"$key:$wStart:$t"
+      // 处理时间定时触发可能早于事件时间窗口结束，故延迟下界截断为 0，
+      // 表示“从窗口结束到告警产出的等待时间”，避免出现负数。
+      val lag = math.max(0L, math.min(60000L, now - wEnd))
       FlinkAlertJob.AlertStats.alertsRaw.incrementAndGet()
-      FlinkAlertJob.AlertStats.lagSum.addAndGet(now - wEnd)
-      FlinkAlertJob.AlertStats.lagCnt.incrementAndGet()
+      FlinkAlertJob.AlertStats.recordLag(lag)
       out.collect(FlinkAlertJob.WindowAlert(
         key, wStart, wEnd, reviewCount.toLong, avg, lowRatio, anom.toLong, t, level, desc,
-        alertId, now, now - wEnd))
+        alertId, now, lag))
     }
 
-    if (reviewCount >= 15) alert("burst", if (reviewCount >= 40) "high" else "medium",
+    if (reviewCount >= 8) alert("burst",
+      if (reviewCount >= 40) "high" else if (reviewCount >= 15) "medium" else "low",
       s"window reviews=$reviewCount users=${userCnt.size}")
-    if (lowRatio >= 0.4 && reviewCount >= 5) alert("low_rating_ratio",
-      if (lowRatio >= 0.7) "high" else "medium", f"low_rating_ratio=$lowRatio%.2f")
-    if (anom >= 3) alert("anomaly_cluster",
-      if (anom >= 8) "high" else "medium", s"anomaly_count=$anom")
-    if (topUser >= 5) alert("user_burst",
-      if (topUser >= 10) "high" else "medium", s"user_max_reviews_in_window=$topUser")
+    if (lowRatio >= 0.25 && reviewCount >= 5) alert("low_rating_ratio",
+      if (lowRatio >= 0.7) "high" else if (lowRatio >= 0.4) "medium" else "low",
+      f"low_rating_ratio=$lowRatio%.2f")
+    if (anom >= 1) alert("anomaly_cluster",
+      if (anom >= 8) "high" else if (anom >= 3) "medium" else "low",
+      s"anomaly_count=$anom")
+    if (topUser >= 3) alert("user_burst",
+      if (topUser >= 10) "high" else if (topUser >= 5) "medium" else "low",
+      s"user_max_reviews_in_window=$topUser")
   }
 }

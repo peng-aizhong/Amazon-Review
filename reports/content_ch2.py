@@ -377,7 +377,7 @@ def write(r):
         "将过滤后的真实新事件映射为同结构消息写入 Kafka（作者→user_id、域名→parent_asin、编辑说明→text、"
         "简易英文情感词典→rating、到达时刻→event_timestamp），可通过环境变量 LIVE_SOURCE=hn 切换为 Hacker News 低速备选源；"
         "② ReplayProducer 从 reviews 表按 timestamp 排序读取前 50,000 条历史评论，按 1,000 条/秒限速回放并生成连续 event_timestamp。"
-        "FlinkAlertJob 以 KafkaSource 消费（earliest 起读，消费组 flink-alert-g0，并行度 1），"
+        "FlinkAlertJob 以 KafkaSource 消费（latest 起读，避免重启重放积压；历史回放由 job=replay 显式触发，消费组 flink-alert-g0，并行度 1），"
         "把 event_timestamp 作为事件时间并设置 1 秒乱序容忍水位线、3 秒空闲检测，按 parent_asin 分组进入 5 秒滚动事件时间窗口，"
         "叠加 1 秒处理时间定时触发，保证高吞吐与低流量下都能低延迟产出告警；窗口内聚合评论量、平均评分、低评分率、异常文本数与单用户最大评论数，"
         "触发四类预警规则；告警经状态去重后写入 JSONL，并可由 AlertIngestJob 落入 flink_alerts 表供 Web 端读取。链路组件与配置如表 2-10 所示。"
@@ -390,7 +390,7 @@ def write(r):
             ["LiveStreamProducer", "直连 Wikimedia EventStreams SSE（https://stream.wikimedia.org/v2/stream/recentchange），需带 User-Agent", "真实外部实时流，约 20~30 条/秒；过滤机器人与空评论后约 6~7 条/秒写入 Kafka"],
             ["StreamIngestController", "POST /api/stream/live/start|stop、GET /live/status|/status", "启停实时流并暴露拉取/推送计数与实时速率"],
             ["Kafka", "本机 3.7.0（Zookeeper 单节点）/ Docker 备选 3.9.1 KRaft，topic amazon-reviews-replay，3 分区", "消息字段：user_id、parent_asin、rating、text、title、timestamp、event_timestamp、source"],
-            ["FlinkAlertJob", "Flink 1.20.0；KafkaSource earliest；水位线 1 s + 空闲 3 s；5 s 滚动事件时间窗口 + 1 s 处理时间定时触发；keyBy(parent_asin)", "窗口内计算评论量、平均分、低评分率、异常文本数、单用户最大评论数"],
+            ["FlinkAlertJob", "Flink 1.20.0；KafkaSource latest（历史回放单独触发）；水位线 1 s + 空闲 3 s；5 s 滚动事件时间窗口 + 1 s 处理时间定时触发；keyBy(parent_asin)", "窗口内计算评论量、平均分、低评分率、异常文本数、单用户最大评论数"],
             ["状态与容错", "Checkpoint 10 s（EXACTLY_ONCE），最小间隔 5 s，超时 60 s；取消时保留状态", "ValueState 保存已发送 alert_id 实现去重"],
             ["输出", "flink_alerts.jsonl + flink_alert_stats.json；AlertIngestJob 写入 flink_alerts 表", "JSONL 告警字段：alert_id、parent_asin、window_start/end、review_count、avg_rating、low_rating_ratio、anomaly_count、alert_type、alert_level、alert_description"],
         ],
@@ -402,7 +402,7 @@ def write(r):
     r.p(
         "FlinkAlertJob 在窗口内对每个商品聚合：评论条数 review_count、平均评分 avg_rating、低评分率 low_rating_ratio、"
         "异常文本数量 anomaly_count（文本为空/全大写/感叹号过多等简单规则计数）、单用户最大评论数 topUser。"
-        "四类规则的触发条件与等级如表 2-11 所示；每条告警带唯一标识 alert_id = parent_asin:window_start:alert_type，"
+        "四类规则的三级阈值与等级如表 2-11 所示；窗口延迟按 max(0, min(60000, now−window_end)) 截断为非负，吞吐与延迟均取最近 10 秒滚动值，避免历史积压拉偏实时指标。每条告警带唯一标识 alert_id = parent_asin:window_start:alert_type，"
         "经 ValueState 去重后输出，重复回放或窗口定时重复触发都不会产生重复告警。核心代码如代码 2-5 所示。"
         "需要说明：这些规则（如评论量突增、低评分率高、感叹号多）属于“异常预警线索”，不代表已经证实刷单或虚假评论。"
     )
@@ -410,10 +410,10 @@ def write(r):
         "表2-11　Flink 窗口预警规则",
         ["规则类型", "触发条件", "等级划分", "说明"],
         [
-            ["burst（评论量突增）", "窗口内 review_count ≥ 15", "≥40 为 high，否则 medium", "短时间评论量异常集中"],
-            ["low_rating_ratio（低评分率过高）", "low_rating_ratio ≥ 0.4 且 review_count ≥ 5", "≥0.7 为 high，否则 medium", "窗口内差评占比过高"],
-            ["anomaly_cluster（异常文本聚集）", "anomaly_count ≥ 3", "≥8 为 high，否则 medium", "异常文本（空/全大写/感叹号多）集中出现"],
-            ["user_burst（单用户刷屏）", "同一用户在窗口内评论数 ≥ 5", "≥10 为 high，否则 medium", "同一用户短时大量评论"],
+            ["burst（评论量突增）", "窗口内 review_count ≥ 8", "≥40 为 high，≥15 为 medium，否则 low", "短时间评论量异常集中"],
+            ["low_rating_ratio（低评分率过高）", "low_rating_ratio ≥ 0.25 且 review_count ≥ 5", "≥0.70 为 high，≥0.40 为 medium，否则 low", "窗口内差评占比过高"],
+            ["anomaly_cluster（异常文本聚集）", "anomaly_count ≥ 1", "≥8 为 high，≥3 为 medium，否则 low", "异常文本（空/全大写/感叹号多）集中出现"],
+            ["user_burst（单用户刷屏）", "同一用户在窗口内评论数 ≥ 3", "≥10 为 high，≥5 为 medium，否则 low", "同一用户短时大量评论"],
         ],
         font_size=8.5,
         col_align=["l", "l", "l", "l"],
@@ -429,13 +429,13 @@ def write(r):
         "  .trigger(ContinuousProcessingTimeTrigger.of(Time.seconds(3)))\n"
         "  .process(new AlertProcessFunction())\n"
         "// 窗口内规则（部分）\n"
-        "if (reviewCount >= 15) alert(\"burst\", if (reviewCount >= 40) \"high\" else \"medium\",\n"
+        "if (reviewCount >= 8) alert(\"burst\", if (reviewCount >= 40) \"high\" else if (reviewCount >= 15) \"medium\" else \"low\",\n"
         "  s\"window reviews=$reviewCount users=${userCnt.size}\")\n"
-        "if (lowRatio >= 0.4 && reviewCount >= 5) alert(\"low_rating_ratio\",\n"
-        "  if (lowRatio >= 0.7) \"high\" else \"medium\", f\"low_rating_ratio=$lowRatio%.2f\")\n"
-        "if (anom >= 3) alert(\"anomaly_cluster\", if (anom >= 8) \"high\" else \"medium\",\n"
+        "if (lowRatio >= 0.25 && reviewCount >= 5) alert(\"low_rating_ratio\",\n"
+        "  if (lowRatio >= 0.7) \"high\" else if (lowRatio >= 0.4) \"medium\" else \"low\", f\"low_rating_ratio=$lowRatio%.2f\")\n"
+        "if (anom >= 1) alert(\"anomaly_cluster\", if (anom >= 8) \"high\" else if (anom >= 3) \"medium\" else \"low\",\n"
         "  s\"anomaly_count=$anom\")\n"
-        "if (topUser >= 5) alert(\"user_burst\", if (topUser >= 10) \"high\" else \"medium\",\n"
+        "if (topUser >= 3) alert(\"user_burst\", if (topUser >= 10) \"high\" else if (topUser >= 5) \"medium\" else \"low\",\n"
         "  s\"user_max_reviews_in_window=$topUser\")\n"
         "// 去重：alert_id = parent_asin:window_start:alert_type，ValueState 记录已发送\n"
         "if (!seen.contains(alertId)) { seen.update(alertId, true); out.collect(alert) }",
@@ -468,11 +468,13 @@ def write(r):
     r.h3("2.5.4　实时接入验证与口径边界")
     r.p(
         "为验证“与历史快照不同的真实新数据”能低延迟完成处理与可视化，启动 LiveStreamProducer 直连 Wikimedia EventStreams SSE："
-        "运行 30 秒内累计推送 196 条真实事件（约 6.6 条/秒，无报错），Flink 5 秒窗口与 1 秒定时触发持续产出告警，"
-        "例如 WM_www.wikidata.org 在 5 秒窗口内出现 17～27 条编辑事件，触发 burst/medium 与 user_burst/medium，"
-        "窗口延迟 window_lag_ms 约 −2～10 ms（几乎实时）；/alert 页面每 2 秒轮询自动显示新告警，"
-        "/api/data/flink/stats 同步返回 events_processed、alerts_emitted、alerts_deduplicated、throughput_events_per_sec 等指标。"
-        "实时接入接口与用途如表 2-13 所示。"
+        "实时流稳定约 7.5～8.0 条/秒，Flink 实测滚动吞吐约 7.5～8.7 事件/秒，平均窗口延迟约 3～4 ms（非负），"
+        "与实时流速率基本一致。窗口规则扩展为三级四类后，累计落盘 flink_alerts.jsonl 已保存约 1.99 万条告警"
+        "（低/中/高三级均存在，例如某一时刻统计为低 12,584 / 中 6,480 / 高 792），"
+        "其中既有历史回放基线 4,981 条，也有实时流持续新增的告警。"
+        "为避免只看最近 30 条导致图表剧烈波动，系统新增 /api/data/alerts/stats 读取全量 JSONL 输出累计类型分布、"
+        "累计等级分布、近 20 分钟每分钟新增与累计曲线、高频告警对象 Top 8；/alert 页面每 2 秒刷新上述累计图与实时吞吐趋势。"
+        "实时接入与统计接口如表 2-13 所示。"
     )
     r.table(
         "表2-13　实时数据接入接口",
@@ -480,7 +482,8 @@ def write(r):
         [
             ["/api/stream/live/start、/api/stream/live/stop", "POST", "启停真实外部实时流（默认 Wikimedia SSE，LIVE_SOURCE=hn 可切 HN）", "Kafka amazon-reviews-replay"],
             ["/api/stream/live/status、/api/stream/status", "GET", "实时流运行状态、已处理/已推送计数、实时速率与 Kafka 配置", "LiveStreamStatus 运行期指标"],
-            ["/api/data/flink/stats", "GET", "Flink 实时事件数、窗口数、告警数、去重数、吞吐与延迟", "flink_alert_stats.json"],
+            ["/api/data/flink/stats", "GET", "Flink 最近 10 秒滚动吞吐、平均窗口延迟（非负）与累计窗口/告警数", "flink_alert_stats.json"],
+            ["/api/data/alerts/stats", "GET", "全量告警累计统计：类型/等级分布、近 20 分钟趋势、高频对象 Top 8", "flink_alerts.jsonl"],
         ],
         font_size=8,
         col_align=["l", "c", "l", "l"],

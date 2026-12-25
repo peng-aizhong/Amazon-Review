@@ -71,7 +71,7 @@ def write(r):
             ["/api/data/sentiment/metrics、/sentiment/mismatches、/sentiment/summary", "GET", "LR/NB 指标、文本-评分不一致样例、汇总", "sentiment_model_metrics、sentiment_mismatch_examples、sentiment_predictions"],
             ["/api/data/clusters/metrics、/clusters/profile、/clusters/k-evaluation、/clusters/seed-stability", "GET", "KMeans 指标、簇画像、K 值评估、种子稳定性", "kmeans_model_metrics、kmeans_cluster_profile、kmeans_k_evaluation、kmeans_seed_stability"],
             ["/api/data/explain/trend、/explain/sentiment、/explain/kmeans", "GET", "趋势特征重要性、情感词权重、簇中心热力", "trend_feature_importance、sentiment_feature_weights、kmeans_cluster_centers"],
-            ["/api/data/alerts、/data/flink/stats", "GET", "实时预警最近 30 条；Flink 吞吐/窗口/去重/延迟指标", "flink_alerts.jsonl、flink_alert_stats.json"],
+            ["/api/data/alerts、/data/alerts/stats、/data/flink/stats", "GET", "最近 30 条告警；全量累计类型/等级/趋势/Top 对象；Flink 滚动吞吐与延迟", "flink_alerts.jsonl、flink_alert_stats.json"],
             ["/api/stream/live/start、/live/stop、/live/status、/stream/status", "POST/GET", "启停 Wikimedia SSE 真实外部实时流并查看计数与速率", "Wikimedia EventStreams + Kafka"],
             ["/api/jobs/run?job=xxx、/api/jobs/status、/api/jobs/status/{job}", "POST/GET", "异步触发作业、查看 14 类作业状态与结果摘要", "JobsController（线程池 2 并发）"],
             ["/api/rag/status、/api/rag/ask、/api/rag/products/search、/api/hive/query", "GET/POST", "RAG 索引状态与问答、商品名搜索、Hive SQL 查询", "Lucene 索引 + ONNX EmbeddingService + HiveService"],
@@ -102,7 +102,7 @@ def write(r):
             ["9", "商品 KMeans 分群", "/clusters", "/data/clusters/*", "簇画像、K 值评估、种子稳定性"],
             ["10", "模型可解释性", "/explainability", "/data/explain/*", "情感词权重、趋势重要性、簇中心热力"],
             ["11", "商品趋势预测", "/trend", "/data/trend/*", "误差指标、商品预测曲线、Top 商品"],
-            ["12", "实时预警", "/alert", "/data/alerts", "Flink 窗口告警列表（最近 30 条）"],
+            ["12", "实时预警", "/alert", "/data/alerts、/data/alerts/stats、/data/flink/stats", "累计类型/等级/趋势/Top 图表 + 实时吞吐趋势 + 最近 30 条告警"],
             ["13", "RAG 智能问答", "/rag", "/rag/*", "商品搜索点选、多轮问答、证据引用与商品卡"],
             ["14", "Hive SQL 数据分析", "/sql", "/hive/*", "表清单浏览、SQL 查询与结果表格"],
             ["15", "智能体 Agent", "/agent", "/agent/*", "多轮工具调用问答、状态与会话清理"],
@@ -207,12 +207,16 @@ def write(r):
 
     r.h3("7.2.8　实时预警与 Hive SQL 工作台")
     r.p(
-        "① 实时预警页面（/alert）采用渐变页头与实时指标条（已处理事件、已产出告警、吞吐、平均窗口延迟、最后刷新时间），"
-        "中部为“真实外部实时流”控制卡片：展示 Wikimedia EventStreams 的启停按钮、运行状态、已处理条目、已推送 Kafka 数、"
-        "实时速率（条/秒）与最近事件时间，同时保留“历史回放（5 万条）”入口；下方为预警类型环形图、预警等级横向条形图、"
-        "预警规则表与最近 30 条告警明细表，页面每 2 秒自动轮询 /api/data/alerts 与 /api/data/flink/stats。"
-        "实测实时流稳定约 6.6 条/秒，Flink 5 秒窗口 + 1 秒定时触发下持续产出 burst/user_burst 告警且窗口延迟接近 0～2 秒，"
-        "对应 2.5 节实时链路与 flink_alerts 表（历史回放基线 4,981 条）；"
+        "① 实时预警页面（/alert）采用渐变页头与六项指标卡（累计保存告警、近 1 分钟新增、实时流速率、Flink 吞吐、"
+        "平均窗口延迟(ms)、最后刷新时间），其中吞吐与延迟均取最近 10 秒滚动值并截断为非负，避免历史积压造成负值或异常峰值；"
+        "中部为“真实外部实时流”控制卡片，展示 Wikimedia EventStreams 的启停按钮、运行状态、已处理条目、已推送 Kafka 数、"
+        "实时速率与最近事件时间，同时保留“历史回放（5 万条）”入口；"
+        "其下为累计统计与趋势区：累计告警类型环形图（四类）、累计告警等级玫瑰图（低/中/高三级）、"
+        "近 20 分钟每分钟新增柱+累计折线双轴图、高频告警对象 Top 8 横向条形图，以及每 2 秒采样的实时处理吞吐面积趋势图；"
+        "再列出三级四类预警规则表与最近 30 条告警明细（支持类型与等级筛选）。"
+        "所有统计图均由 /api/data/alerts/stats 读取全量落盘 flink_alerts.jsonl 计算，因此不会因只统计最近 30 条而每秒剧烈跳变。"
+        "实测实时流约 7.5～8.0 条/秒，Flink 滚动吞吐约 7.5～8.7 事件/秒、平均窗口延迟约 3～4 ms，"
+        "对应 2.5 节实时链路与 flink_alerts 表（历史回放基线 4,981 条，累计已近 2 万条）；"
         "② Hive SQL 数据分析工作台（/sql）提供表清单与 SQL 查询框，执行结果以表格展示，用于临时查询与结果导出前的数据核对。"
         "后台 14 类 Spark 作业统一由 POST /api/jobs/run?job=xxx 触发并经 /api/jobs/status 查询状态，"
         "不再单独设置前端“实验任务”页面，以简化导航层级、突出数据分析本身。"
@@ -241,12 +245,12 @@ def write(r):
 
     r.h3("7.3.2　接口冒烟测试")
     r.p(
-        "scripts/smoke-test.sh 依次请求 19 个代表性接口（覆盖总览、用户风险、情感、趋势、聚类、可解释性、风险、图、实时预警与 Flink 指标、"
-        "实时接入状态、实验列表、AI 状态、RAG 状态与商品搜索），校验响应中的 code 字段为 0。最近一次运行 19/19 通过，结果如表 7-4。"
+        "scripts/smoke-test.sh 依次请求 20 个代表性接口（覆盖总览、用户风险、情感、趋势、聚类、可解释性、风险、图、实时预警与 Flink 指标、"
+        "实时接入状态、实验列表、AI 状态、RAG 状态与商品搜索），校验响应中的 code 字段为 0。最近一次运行 20/20 通过，结果如表 7-4。"
         "此外，专项脚本对 35 个前端数据接口逐一探测，全部返回 code=0 且 data 非空（此前修复后复测）。"
     )
     r.table(
-        "表7-4　接口冒烟测试结果（19/19 通过）",
+        "表7-4　接口冒烟测试结果（20/20 通过）",
         ["序号", "接口", "结果", "返回内容摘要"],
         [
             ["1", "/data/overview", "PASS", "评论 494,476、商品 21,164、异常 77,590、重复 73,989、风险分布"],
@@ -260,14 +264,15 @@ def write(r):
             ["9", "/data/explain/kmeans", "PASS", "4×9 簇中心"],
             ["10", "/data/risk/top", "PASS", "高风险商品列表"],
             ["11", "/data/graph/overview", "PASS", "节点、社区、社区风险"],
-            ["12", "/data/alerts", "PASS", "最近告警（含实时上报产生的新告警）"],
-            ["13", "/data/flink/stats", "PASS", "Flink 事件数、窗口数、吞吐与延迟"],
-            ["14", "/stream/status", "PASS", "Kafka 地址、topic 与上报总数"],
-            ["15", "/stream/live/status", "PASS", "Wikimedia 实时流运行状态、计数与速率"],
-            ["16", "/experiments", "PASS", "实验清单与指标"],
-            ["17", "/ai/status", "PASS", "AI 模型状态"],
-            ["18", "/rag/status", "PASS", "索引计数与向量覆盖率"],
-            ["19", "/rag/products/search?q=radio", "PASS", "商品搜索候选"],
+            ["12", "/data/alerts", "PASS", "最近 30 条告警"],
+            ["13", "/data/alerts/stats", "PASS", "全量累计类型/等级/趋势/Top 对象"],
+            ["14", "/data/flink/stats", "PASS", "Flink 事件数、窗口数、吞吐与延迟"],
+            ["15", "/stream/status", "PASS", "Kafka 地址、topic 与上报总数"],
+            ["16", "/stream/live/status", "PASS", "Wikimedia 实时流运行状态、计数与速率"],
+            ["17", "/experiments", "PASS", "实验清单与指标"],
+            ["18", "/ai/status", "PASS", "AI 模型状态"],
+            ["19", "/rag/status", "PASS", "索引计数与向量覆盖率"],
+            ["20", "/rag/products/search?q=radio", "PASS", "商品搜索候选"],
         ],
         font_size=8,
         col_align=["c", "l", "c", "l"],
@@ -309,7 +314,7 @@ def write(r):
     r.h3("7.3.4　测试结论")
     r.p(
         "综合三类测试：① 数据层 13/13 通过，说明主数据行数、主键、哈希规则、缺失率、表对齐、边数与图片覆盖符合预期；"
-        "② 接口层 19 个冒烟接口与 35 个数据接口均正常返回，未出现空数据或 500 错误；③ 页面层 18 个页面无 JavaScript 报错，"
+        "② 接口层 20 个冒烟接口与 35 个数据接口均正常返回，未出现空数据或 500 错误；③ 页面层 18 个页面无 JavaScript 报错，"
         "关键页面（RAG、总览、风险、趋势）截图验证可看到真实数据与图片。测试仍以脚本冒烟与人工截图验证为主，"
         "尚未建立完整的 Scala 单元测试与自动化回归测试体系，这是后续工程化的改进方向。"
     )

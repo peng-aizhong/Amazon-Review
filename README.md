@@ -43,12 +43,10 @@ cp .env.example .env       # 可选：配置外部 LLM_API_KEY
 
 - 本项目没有真实虚假评论、商品故障、销量或退货标签；异常分数和商品风险等级都是代理信号，不代表已证实结论。
 - Isolation Forest、用户突发计数、商品重复比例、Louvain 和近重复召回仍属于课程原型实现，正式研究使用前需要按代码审查继续修正。
-- GraphSAGE 页面展示已有实验结果；Mac Docker 演示版不重新训练 PyTorch 图模型。
 - 趋势预测目标是月度评论量，不是销量。
 - LLM 风险解释只能使用检索到的风险字段和原始评论；未配置密钥时使用抽取式证据摘要。
 - 当前自动化覆盖以 Docker 构建和 API 冒烟测试为主，尚缺少完整单元测试与大数据集群性能测试。
 - RAG 语义向量只覆盖 24.4% 的高价值评论（其余仅 BM25 关键词检索）；40 万条长尾评论无向量。
-- GraphSAGE 链路预测 AUC（0.7652）**低于**同一协议下的商品流行度基线（0.9162）——均匀负采样使"流行商品更容易被命中"，该 AUC 不能说明 GraphSAGE 学到了超出流行度的结构信息。
 - RAG 评测集是规则弱标注（27 条），非人工逐条标注；检索指标只能作为相对参考。
 - 商品风险评估六维加权权重为主观设定，未做真实故障标签校验。
 
@@ -79,7 +77,7 @@ cp .env.example .env       # 可选：配置外部 LLM_API_KEY
 | Maven | 3.8+ | 编译后端 |
 | Node.js | 18+ | 前端 Vite |
 | Docker | 20+ | HDFS / Hive / MySQL（Hive 元数据） |
-| Python | 3.11（可选） | GraphSAGE 训练、数据采集备用脚本 |
+| Python | 3.11（可选） | 数据采集与数据完整性/评测脚本 |
 
 > **重要（JDK 21）**：Spark/Hive 需要 `--add-opens` 参数。已写入 `backend-springboot/.mvn/jvm.config`、
 > `backend-springboot/pom.xml`（spring-boot 插件 jvmArguments）和 `start-project.ps1`，一般无需手动处理。
@@ -280,7 +278,7 @@ review_id = sha256_hex(user_id || parent_asin || timestamp || title || text)
 |------|------|
 | 500,000 | 评论行数（`reviews_clean.parquet`） |
 | 494,476 | 唯一内容组数（5,524 行为完全重复内容，已用 `_2/_3` 消歧） |
-| 494,031 | 去重后的 `(user_id, parent_asin)` 边数（`user_product_edges.csv`，GraphSAGE 输入；同一用户多次评论同一商品合并为一条边） |
+| 494,031 | 去重后的 `(user_id, parent_asin)` 边数（`user_product_edges`；同一用户多次评论同一商品合并为一条边） |
 | 106,054 | 恢复的商品图片记录（21,145 个商品有主图） |
 | 21,164 / 21,165 | 商品知识文档 / 分析结果文档 |
 
@@ -310,11 +308,11 @@ AmazonReviews/
 │       ├── streaming/         # 实验八 Kafka + Flink
 │       └── service/           # Hive 查询 / 数据采集
 ├── frontend/vue3-dashboard/   # Vue3 + ECharts（:5173）
-├── python-algorithms/         # Python 采集 + GraphSAGE
+├── python-algorithms/         # Python 采集与辅助脚本
 ├── docker/compose/            # HDFS / Hive / Kafka Compose
 ├── docker/hive/               # Hive 配置与镜像构建
 ├── docs/                      # 项目方案文档
-├── experiments/               # GraphSAGE 实验指标
+├── experiments/               # 实验指标与 RAG 评测结果
 ├── data/                      # 数据与模型输出（不入库）
 └── start-project.ps1          # 一键启动脚本
 ```

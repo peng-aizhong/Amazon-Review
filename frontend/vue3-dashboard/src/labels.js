@@ -1,6 +1,9 @@
 // 可视化中文标签：等级/原因/方法/预警类型等
 export const anomalyLevel = {
-  high: '高', medium: '中', low: '低', normal: '正常'
+  high: '高', medium: '中', low: '低', normal: '正常', insufficient: '证据不足'
+}
+export const userRiskLevel = {
+  high: '高风险', medium: '中风险', low: '低风险', normal: '正常', insufficient: '证据不足'
 }
 export const riskLevel = {
   high: '高风险', medium: '中风险', low: '低风险', critical: '极高风险'
@@ -16,6 +19,9 @@ export const anomalyReason = {
   high_frequency: '评论频率过高',
   wide_coverage: '覆盖面异常广',
   composite_high: '综合风险偏高',
+  insufficient_samples: '评论数仅1~2条，样本不足',
+  high_24h_burst: '24小时内集中评论',
+  wide_coverage: '跨商品覆盖广',
   high_anomaly_ratio: '异常评论偏多',
   duplicate_reviews: '存在重复评论',
   risky_users: '涉及风险用户',
@@ -49,6 +55,15 @@ export function reasonText(v) {
   return String(v).split('|').map(s => anomalyReason[s.trim()] || s.trim()).join('、')
 }
 
+export const evidenceLevel = {
+  insufficient: '证据不足(1~2条)',
+  low_confidence: '低置信度(3~5条)',
+  preliminary: '初步评估(6~10条)',
+  reliable: '综合判断(≥11条)'
+}
+
+export function evText(v) { return evidenceLevel[v] || v }
+export function userLvText(v) { return userRiskLevel[v] || lvText(v) }
 export function lvText(v) { return anomalyLevel[v] || riskLevel[v] || v }
 export function riskText(v) { return riskLevel[v] || v }
 export function simText(v) { return simMethod[v] || v }

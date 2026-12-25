@@ -32,8 +32,10 @@ export default {
   anomalyList: (level) => get('/data/anomaly/list', { level }),
   dupSummary: () => get('/data/duplicate/summary'),
   dupList: (method) => get('/data/duplicate/list', { method }),
-  usersAnomaly: () => get('/data/users/anomaly'),
+  usersOverview: () => get('/data/users/overview'),
+  usersAnomaly: (params = {}) => get('/data/users/anomaly', params),
   usersLevel: () => get('/data/users/level-dist'),
+  usersDetail: (userId) => get('/data/users/' + encodeURIComponent(userId) + '/detail'),
   graphOverview: () => get('/data/graph/overview'),
   riskDist: () => get('/data/risk/dist'),
   riskTop: () => get('/data/risk/top'),
@@ -63,6 +65,6 @@ export default {
   ragBuild: () => post('/rag/build', {}),
   ragSearchProducts: (q, limit) => get('/rag/products/search', { q, limit }),
   alerts: () => get('/data/alerts'),
-  // GraphSAGE 实验指标
+  // 数据规模实时统计
   experiments: () => get('/experiments')
 }

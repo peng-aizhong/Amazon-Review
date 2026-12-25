@@ -4,6 +4,7 @@ set -euo pipefail
 api_base="${AMAZON_REVIEW_API:-http://127.0.0.1:8085/api}"
 endpoints=(
   "/data/overview"
+  "/data/users/overview"
   "/data/sentiment/metrics"
   "/data/trend/metrics"
   "/data/clusters/metrics"

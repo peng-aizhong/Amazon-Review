@@ -169,17 +169,159 @@ class AnalysisController(hive: HiveService) {
     ok(items)
   }
 
-  // ---------- 实验四 用户 ----------
-  @GetMapping(Array("/users/anomaly"))
-  def usersAnomaly(): String = ok(q(
-    """SELECT user_id, review_count, avg_rating, rating_variance, product_count,
-      |  review_frequency, short_interval_count, user_risk_score, anomaly_reason, anomaly_level
-      |FROM user_anomaly_results
-      |ORDER BY CAST(user_risk_score AS DOUBLE) DESC LIMIT 20""".stripMargin))
+  // ---------- 实验四 用户异常行为（基于行为特征的风险识别，无真实标签口径） ----------
+  @volatile private var usersOverviewCache: (Long, String) = (0L, "")
+  private val UsersCacheTtlMs = 5L * 60 * 1000
+
+  @GetMapping(Array("/users/overview"))
+  def usersOverview(): String = {
+    val now = System.currentTimeMillis()
+    val (ts, cached) = usersOverviewCache
+    if (cached.nonEmpty && now - ts < UsersCacheTtlMs) return cached
+
+    // 单次聚合得到全部 KPI / 等级分布 / 证据分层 / 四维均值
+    val kpi = q(
+      """SELECT COUNT(*) total_users,
+        |  SUM(CASE WHEN anomaly_level IN ('low','medium','high') THEN 1 ELSE 0 END) anomaly_candidates,
+        |  SUM(CASE WHEN anomaly_level='high' THEN 1 ELSE 0 END) high_cnt,
+        |  SUM(CASE WHEN anomaly_level='medium' THEN 1 ELSE 0 END) medium_cnt,
+        |  SUM(CASE WHEN anomaly_level='low' THEN 1 ELSE 0 END) low_cnt,
+        |  SUM(CASE WHEN anomaly_level='normal' THEN 1 ELSE 0 END) normal_cnt,
+        |  SUM(CASE WHEN anomaly_level='insufficient' THEN 1 ELSE 0 END) insufficient_cnt,
+        |  SUM(CASE WHEN evidence_level='insufficient' THEN 1 ELSE 0 END) ev_insufficient,
+        |  SUM(CASE WHEN evidence_level='low_confidence' THEN 1 ELSE 0 END) ev_low_conf,
+        |  SUM(CASE WHEN evidence_level='preliminary' THEN 1 ELSE 0 END) ev_prelim,
+        |  SUM(CASE WHEN evidence_level='reliable' THEN 1 ELSE 0 END) ev_reliable,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN frequency_score END),4) avg_frequency,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN burst_score END),4) avg_burst,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN rating_pattern_score END),4) avg_rating_pattern,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN activity_score END),4) avg_activity,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN review_count END),2) avg_reviews,
+        |  ROUND(AVG(CASE WHEN evidence_level<>'insufficient' THEN product_count END),2) avg_products
+        |FROM user_anomaly_results""".stripMargin).headOption.getOrElse(Map.empty[String, String])
+    def g(k: String): String = kpi.getOrElse(k, "0")
+
+    val total = g("total_users").toDouble
+    def pct(n: String): String = if (total <= 0) "0" else
+      f"${100.0 * n.toDouble / total}%.2f".toDouble.toString
+
+    val levelDist = Seq(
+      "normal" -> g("normal_cnt"), "low" -> g("low_cnt"),
+      "medium" -> g("medium_cnt"), "high" -> g("high_cnt"),
+      "insufficient" -> g("insufficient_cnt")
+    ).map { case (lv, c) => Map("anomaly_level" -> lv, "cnt" -> c, "pct" -> pct(c)) }.toList
+
+    val evidenceDist = Seq(
+      "insufficient" -> g("ev_insufficient"), "low_confidence" -> g("ev_low_conf"),
+      "preliminary" -> g("ev_prelim"), "reliable" -> g("ev_reliable")
+    ).map { case (lv, c) => Map("evidence_level" -> lv, "cnt" -> c, "pct" -> pct(c)) }.toList
+
+    val hist = q(
+      """SELECT CASE
+        |    WHEN user_risk_score = 0 THEN '0'
+        |    WHEN user_risk_score < 0.1 THEN '0~0.1'
+        |    WHEN user_risk_score < 0.2 THEN '0.1~0.2'
+        |    WHEN user_risk_score < 0.3 THEN '0.2~0.3'
+        |    WHEN user_risk_score < 0.4 THEN '0.3~0.4'
+        |    WHEN user_risk_score < 0.5 THEN '0.4~0.5'
+        |    WHEN user_risk_score < 0.6 THEN '0.5~0.6'
+        |    WHEN user_risk_score < 0.7 THEN '0.6~0.7'
+        |    WHEN user_risk_score < 0.8 THEN '0.7~0.8'
+        |    WHEN user_risk_score < 0.9 THEN '0.8~0.9'
+        |    ELSE '0.9~1.0' END AS bucket,
+        |  COUNT(*) cnt
+        |FROM user_anomaly_results WHERE evidence_level <> 'insufficient'
+        |GROUP BY 1 ORDER BY MIN(user_risk_score)""".stripMargin)
+
+    val ruleRow = q(
+      """SELECT
+        |  SUM(CASE WHEN anomaly_reason LIKE '%burst_reviews%' THEN 1 ELSE 0 END) burst_reviews,
+        |  SUM(CASE WHEN anomaly_reason LIKE '%high_24h_burst%' THEN 1 ELSE 0 END) high_24h_burst,
+        |  SUM(CASE WHEN anomaly_reason LIKE '%extreme_rating_pattern%' THEN 1 ELSE 0 END) extreme_rating_pattern,
+        |  SUM(CASE WHEN anomaly_reason LIKE '%high_frequency%' THEN 1 ELSE 0 END) high_frequency,
+        |  SUM(CASE WHEN anomaly_reason LIKE '%wide_coverage%' THEN 1 ELSE 0 END) wide_coverage,
+        |  SUM(CASE WHEN anomaly_reason LIKE '%composite_high%' THEN 1 ELSE 0 END) composite_high
+        |FROM user_anomaly_results WHERE evidence_level <> 'insufficient'""".stripMargin)
+      .headOption.getOrElse(Map.empty[String, String])
+    val ruleHits = Seq("burst_reviews", "high_24h_burst", "extreme_rating_pattern",
+      "high_frequency", "wide_coverage", "composite_high")
+      .map(k => Map("rule" -> k, "cnt" -> ruleRow.getOrElse(k, "0"))).toList
+
+    val features = List(Map(
+      "avg_frequency" -> g("avg_frequency"), "avg_burst" -> g("avg_burst"),
+      "avg_rating_pattern" -> g("avg_rating_pattern"), "avg_activity" -> g("avg_activity"),
+      "avg_reviews" -> g("avg_reviews"), "avg_products" -> g("avg_products")))
+
+    val result = ApiResponse.ok(ApiResponse.obj(
+      ("total_users", ApiResponse.str(g("total_users"))),
+      ("anomaly_candidates", ApiResponse.str(g("anomaly_candidates"))),
+      ("high_risk_users", ApiResponse.str(g("high_cnt"))),
+      ("insufficient_users", ApiResponse.str(g("ev_insufficient"))),
+      ("level_dist", ApiResponse.arr(levelDist)),
+      ("evidence_dist", ApiResponse.arr(evidenceDist)),
+      ("score_hist", ApiResponse.arr(hist)),
+      ("feature_stats", ApiResponse.arr(features)),
+      ("rule_hits", ApiResponse.arr(ruleHits)),
+      ("formula", "\"UserRisk = confidence × (0.25×Frequency + 0.35×Burst + 0.30×RatingPattern + 0.10×Activity)\""),
+      ("thresholds", "{\"low\":0.40,\"medium\":0.55,\"high\":0.70}")
+    ))
+    usersOverviewCache = (now, result)
+    result
+  }
 
   @GetMapping(Array("/users/level-dist"))
   def usersLevel(): String = ok(q(
-    "SELECT anomaly_level, COUNT(*) cnt FROM user_anomaly_results GROUP BY anomaly_level"))
+    """SELECT anomaly_level, COUNT(*) cnt,
+      |  ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) pct
+      |FROM user_anomaly_results GROUP BY anomaly_level""".stripMargin))
+
+  @GetMapping(Array("/users/anomaly"))
+  def usersAnomaly(
+      @RequestParam(value = "level", required = false) level: String,
+      @RequestParam(value = "limit", required = false) limit: String,
+      @RequestParam(value = "minReviews", required = false) minReviews: String): String = {
+    val lim = math.min(math.max(Option(limit).filter(_.nonEmpty).map(_.toInt).getOrElse(20), 1), 100)
+    val cond = scala.collection.mutable.ArrayBuffer[String]()
+    if (level != null && level.nonEmpty && level != "all")
+      cond += s"anomaly_level = '${level.replaceAll("[^a-z_]", "")}'"
+    else cond += "evidence_level <> 'insufficient'"
+    Option(minReviews).filter(_.nonEmpty).foreach { v =>
+      cond += s"review_count >= ${math.max(1, math.min(v.toInt, 100))}"
+    }
+    ok(q(
+      s"""SELECT user_id, review_count, avg_rating, rating_variance, product_count,
+         |  review_frequency, short_interval_count, short_interval_ratio,
+         |  max_reviews_in_24h, max_24h_ratio, median_interval_hours, max_gap_hours,
+         |  span_days, first_review_date, last_review_date,
+         |  frequency_score, burst_score, rating_pattern_score, activity_score,
+         |  evidence_level, confidence_weight, raw_risk_score,
+         |  contrib_frequency, contrib_burst, contrib_rating_pattern, contrib_activity,
+         |  user_risk_score, anomaly_reason, rule_detail, anomaly_level
+         |FROM user_anomaly_results
+         |WHERE ${cond.mkString(" AND ")}
+         |ORDER BY CAST(user_risk_score AS DOUBLE) DESC,
+         |         CAST(review_count AS INT) DESC, user_id
+         |LIMIT $lim""".stripMargin))
+  }
+
+  /** 单用户行为证据：四维得分贡献 + 评论时间线（含相邻间隔） */
+  @GetMapping(Array("/users/{userId}/detail"))
+  def userDetail(@PathVariable userId: String): String = {
+    val uid = userId.replaceAll("[^A-Za-z0-9_-]", "")
+    if (uid.isEmpty) return ApiResponse.err(400, "invalid user_id")
+    val profile = q(s"SELECT * FROM user_anomaly_results WHERE user_id='$uid' LIMIT 1")
+      .headOption.map(ApiResponse.row).getOrElse("{}")
+    val timeline = q(
+      s"""SELECT review_date, timestamp, parent_asin, rating, title,
+         |  substr(text, 1, 240) AS text_preview,
+         |  ROUND((timestamp - LAG(timestamp) OVER (ORDER BY timestamp)) / 3600000.0, 2) AS gap_hours
+         |FROM reviews WHERE user_id='$uid'
+         |ORDER BY timestamp LIMIT 100""".stripMargin)
+    ApiResponse.ok(ApiResponse.obj(
+      ("profile", profile),
+      ("timeline", "[" + timeline.map(rowJson).mkString(",") + "]")
+    ))
+  }
 
   // ---------- 实验五 图 ----------
   // 图分析查询很重（多次 JOIN/全表扫），结果来自历史批次，缓存 10 分钟

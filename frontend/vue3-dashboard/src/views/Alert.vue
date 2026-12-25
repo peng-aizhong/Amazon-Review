@@ -278,11 +278,22 @@ async function runReplay() {
 }
 
 async function toggleLive(on) {
-  msg.value = on ? '启动实时流中…' : '停止实时流…'
+  msg.value = on ? '启动实时流中…（累计数据清零并自动拉起 Flink）' : '停止实时流…'
   try {
+    if (on) {
+      // 启动前前端立即归零，后端同步清空 JSONL 并自动拉起 FlinkAlertJob
+      stats.value = { total: 0, recent_60s: 0, type_dist: [], level_dist: [], top_asins: [], timeline: [] }
+      alerts.value = []
+      flinkStats.value = {}
+      throughputHistory.value = []
+      await nextTick()
+      renderCumulative()
+      renderThroughput()
+    }
     const r = on ? await api.liveStart() : await api.liveStop()
     if (r && r.live) live.value = r.live
-    msg.value = on ? '已启动真实外部实时流' : '已停止'
+    msg.value = on ? '已启动真实外部实时流（累计从 0 开始）' : '已停止'
+    await load()
   } catch (e) { msg.value = e.message }
 }
 

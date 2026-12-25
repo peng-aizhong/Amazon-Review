@@ -82,14 +82,16 @@
       <h3>文本预测 ≠ 星级弱标签：高置信度案例</h3>
       <p class="dim" style="margin:6px 0 12px">
         弱标签由星级映射（4–5 星=正面，1–2 星=负面），不是人工标注情感。
-        模型特征 = TF-IDF + <strong>词典/结构分</strong>（标题、开头、结论句、Pros/Cons 计数，带否定翻转）。
+        模型特征 = TF-IDF + <strong>词典/结构分</strong>（标题、开头、结论句、Pros/Cons 计数，带否定翻转）；
+        BERT 列由 DistilBERT 微调 int8 ONNX 模型对标题与正文预览逐条推理得到，与 TF-IDF 的预测结果并排呈现。
         「词典分」为结构规则给出的极性分（负=负面、正=正面），与模型对照可看出是否被词袋带偏。
       </p>
       <table>
         <thead>
           <tr>
             <th>商品</th><th>星级</th><th>弱标签</th><th>文本预测</th>
-            <th>正面概率</th><th>置信度</th><th>词典分</th><th>评论结构</th><th>评论标题与正文</th>
+            <th>BERT 预测</th><th>正面概率</th><th>BERT 正面概率</th>
+            <th>置信度</th><th>词典分</th><th>评论结构</th><th>评论标题与正文</th>
           </tr>
         </thead>
         <tbody>
@@ -98,7 +100,10 @@
             <td>{{ r.rating }}</td>
             <td>{{ sentiment(r.actual_sentiment) }}</td>
             <td><span class="tag" :class="r.predicted_sentiment === 'positive' ? 'low' : 'high'">{{ sentiment(r.predicted_sentiment) }}</span></td>
+            <td v-if="r.bert_predicted_sentiment"><span class="tag" :class="r.bert_predicted_sentiment === 'positive' ? 'low' : 'high'">{{ sentiment(r.bert_predicted_sentiment) }}</span></td>
+            <td v-else>—</td>
             <td>{{ pct(r.positive_probability) }}</td>
+            <td>{{ r.bert_positive_probability !== '' && r.bert_positive_probability != null ? pct(r.bert_positive_probability) : '—' }}</td>
             <td>{{ pct(r.confidence) }}</td>
             <td :class="Number(r.lexicon_total) > 0 ? 'lex-pos' : 'lex-neg'">{{ fmtLex(r.lexicon_total) }}</td>
             <td>
@@ -254,7 +259,7 @@ onMounted(async () => {
   font-size: 12px;
   text-decoration: underline;
 }
-.tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
+.tag { display: inline-block; min-width: 42px; text-align: center; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
 .tag.low { background: #dcfce7; color: #166534; }
 .tag.high { background: #fee2e2; color: #991b1b; }
 .tag.mid { background: #fef3c7; color: #92400e; }

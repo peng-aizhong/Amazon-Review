@@ -214,12 +214,16 @@ function renderCumulative() {
       { name: '累计', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'circle', symbolSize: 4, data: cumSeries, lineStyle: { color: '#06b6d4', width: 2 }, itemStyle: { color: '#06b6d4' } }
     ]
   })
+  const topLabels = top.map(r => String(r.title || r.parent_asin))
   setChart(topRef.value, {
     backgroundColor: 'transparent',
-    grid: { left: 132, right: 42, top: 8, bottom: 16 },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    grid: { left: 205, right: 46, top: 8, bottom: 16 },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: ps => {
+      const r = top[ps[0].dataIndex]
+      return `${r.title || r.parent_asin}<br/><span style="color:#8b97ad">${r.parent_asin}</span><br/>累计告警：<b>${r.cnt}</b> 条`
+    } },
     xAxis: { type: 'value', axisLabel: { color: '#8b97ad', fontSize: 9 }, splitLine: { lineStyle: { color: '#eef1f8' } } },
-    yAxis: { type: 'category', inverse: true, data: top.map(r => r.parent_asin), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#5a6785', fontSize: 10 } },
+    yAxis: { type: 'category', inverse: true, data: topLabels, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#5a6785', fontSize: 10, formatter: v => v.length > 18 ? v.slice(0, 17) + '…' : v } },
     series: [{
       type: 'bar', barWidth: 13,
       data: top.map((r, i) => ({ value: Number(r.cnt), itemStyle: { color: i < 3 ? '#4f5df0' : '#93a4f7', borderRadius: [0, 5, 5, 0] } })),

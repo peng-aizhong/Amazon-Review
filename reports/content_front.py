@@ -197,7 +197,7 @@ def write(r):
         "Kafka + Flink 承担历史评论回放与实时窗口预警；④ AI 建模层：Spark MLlib 的 LogisticRegression / NaiveBayes / "
         "KMeans / RandomForest、GraphX 社区发现、ONNX Runtime 驱动的 bge-small-en-v1.5 句向量与交叉编码器重排；"
         "⑤ 应用展示层：Spring Boot 3 提供 REST 接口，Vue 3 + ECharts 实现 15 个可视化页面，RAG 问答模块基于 Lucene 9 "
-        "（BM25 + HNSW）完成混合检索与证据引用。数据流为：采集与清洗 → 存储与分析 → 模型输出表 → REST 接口 → 浏览器图表 / 问答。"
+        "（BM25 + HNSW）完成混合检索与证据引用。数据流涵盖采集与清洗、存储与分析、模型输出表、REST 接口以及浏览器图表和问答。"
     )
     r.figure("1-1", "系统总体技术架构图", "分层绘制采集层、存储层、计算与分析层、AI 建模层、应用展示层，并在各层标注具体技术栈（可用 draw.io / Visio 自绘）。")
 

@@ -5,7 +5,7 @@
 def write(r):
     r.h1("2　数据采集、预处理与分布式存储")
     r.p(
-        "本章按照“数据从哪里来 → 如何清洗与构造特征 → 如何存储 → 如何保证跨模块数据一致”的顺序展开。"
+        "本章依次说明数据来源、清洗与特征构造、存储方式以及跨模块一致性设计。"
         "每一小节均给出真实的数据规模、字段结构或校验结果；文中标注“截图占位”的位置用于插入实际运行截图，"
         "其余数字均来自本项目实际运行产物（data/collect/processed、data/analysis 与 experiments 目录）。"
     )
@@ -113,7 +113,7 @@ def write(r):
             ["评分缺失/越界", "rating", "0", "0", "校验取值范围 1～5，无异常记录"],
             ["时间缺失/异常", "timestamp、review_date", "0", "0", "由毫秒时间戳统一派生 review_date；日期范围合法"],
             ["类别不平衡", "rating", "—", "5 星 62.12% / 2 星 5.26%", "建模采用训练集逆频率类别权重 class_weight"],
-            ["用户—商品重复", "user_id + parent_asin", "494,476 行 → 494,031 唯一边", "0.09%", "图计算按唯一边构图，边权 = 同一用户对同一商品的评论次数"],
+            ["用户—商品重复", "user_id + parent_asin", "494,476 行评论归并为 494,031 条唯一边", "0.09%", "图计算按唯一边构图，边权 = 同一用户对同一商品的评论次数"],
         ],
         font_size=8.5,
         col_align=["l", "l", "c", "c", "l"],
@@ -123,34 +123,92 @@ def write(r):
     r.p(
         "数据清洗包含四类动作：① 文本规范化：仅压缩连续空白、去除首尾空白，保留原有大小写（大写比例本身是异常检测和情感分类的特征，"
         "因此不做小写化覆盖）；② 缺失处理：text 缺失统一置空串，title 缺失置空串，数值字段由后续特征计算默认 0；"
-        "③ 重复处理：按业务键 + 全文判重保留首条，清洗过程保留 _backup 备份目录以支持回滚；④ 主键统一：按第 1 章约定重算 review_id，"
+        "③ 重复处理：按业务键 + 全文判重保留首条，清洗过程保留 _backup 备份目录以支持回滚；④ 主键统一：按 2.4.1 节统一规则生成 review_id，"
         "保证同一条评论在统计、异常、重复、RAG 等所有模块中拥有相同标识，可跨模块回查。清洗核心代码如代码 2-2 所示。"
     )
     r.code(
-        "代码2-2　数据清洗与 review_id 统一（Python 节选）",
-        "# 1) 缺失值处理：text/title 置空串（保留记录）\n"
-        "df[\"title\"] = df[\"title\"].fillna(\"\").str.strip()\n"
-        "df[\"text\"] = df[\"text\"].fillna(\"\").str.replace(r\"\\s+\", \" \", regex=True).str.strip()\n"
-        "# 2) 去重：按业务键 + 全文判重，保留首条（500,000 -> 494,476）\n"
-        "df = df.drop_duplicates(\n"
-        "    subset=[\"user_id\", \"parent_asin\", \"timestamp\", \"title\", \"text\"], keep=\"first\")\n"
-        "# 3) 统一 review_id = sha256(user_id || parent_asin || timestamp || title || text)\n"
-        "def make_review_id(r):\n"
-        "    raw = f\"{r['user_id']}||{r['parent_asin']}||{int(r['timestamp'])}||{r['title']}||{r['text']}\"\n"
-        "    return hashlib.sha256(raw.encode(\"utf-8\")).hexdigest()\n"
-        "df[\"review_id\"] = df.apply(make_review_id, axis=1)\n"
-        "df.to_parquet(\"data/collect/processed/reviews_clean.parquet\", compression=\"snappy\", index=False)",
+        "代码2-2　数据清洗与 review_id 统一（Scala / Spark 节选）",
+        "// 1) 缺失值与文本规范化：空串替代，压缩连续空白，保留大小写\n"
+        "val clean = raw.select(\n"
+        "  coalesce(col(\"user_id\").cast(\"string\"), lit(\"\")).as(\"user_id\"),\n"
+        "  coalesce(col(\"parent_asin\").cast(\"string\"), lit(\"\")).as(\"parent_asin\"),\n"
+        "  coalesce(col(\"timestamp\").cast(\"string\"), lit(\"\")).as(\"timestamp\"),\n"
+        "  trim(coalesce(col(\"title\").cast(\"string\"), lit(\"\"))).as(\"title\"),\n"
+        "  trim(regexp_replace(coalesce(col(\"text\").cast(\"string\"), lit(\"\")), \"\\\\s+\", \" \")).as(\"text\"),\n"
+        "  col(\"rating\"), col(\"asin\"), col(\"review_date\"),\n"
+        "  col(\"helpful_vote\"), col(\"verified_purchase\"))\n"
+        "// 2) 去重：按业务键与全文判重，保留首条（500,000 条去重后为 494,476 条）\n"
+        "  .dropDuplicates(Seq(\"user_id\", \"parent_asin\", \"timestamp\", \"title\", \"text\"))\n"
+        "// 3) 统一 review_id = sha256(user_id||parent_asin||timestamp||title||text)\n"
+        "  .withColumn(\"_base\", sha2(concat_ws(\"||\",\n"
+        "    col(\"user_id\"), col(\"parent_asin\"), col(\"timestamp\"), col(\"title\"), col(\"text\")), 256))\n"
+        "  .withColumn(\"_idx\", monotonically_increasing_id())\n"
+        "  .withColumn(\"_seq\", row_number().over(Window.partitionBy(\"_base\").orderBy(\"_idx\")))\n"
+        "  .withColumn(\"review_id\", when(col(\"_seq\") === 1, col(\"_base\"))\n"
+        "    .otherwise(concat(col(\"_base\"), lit(\"_\"), col(\"_seq\"))))\n"
+        "  .drop(\"_base\", \"_idx\", \"_seq\")\n"
+        "  .select((col(\"review_id\") +: clean.columns.filter(_ != \"review_id\").map(col)): _*)\n"
+        "clean.coalesce(1).write.mode(\"overwrite\").option(\"compression\", \"snappy\")\n"
+        "  .parquet(\"data/collect/processed/reviews_clean.parquet\")",
     )
 
     r.h3("2.2.3　数据变换与特征构造")
-    r.p("在清洗后的明细表之上构造了 7 组派生特征，每一组都对应下游某一分析任务，避免“为特征而特征”：")
-    r.p("（1）文本形态特征（review_text_features，494,476 行）：text_length、title_length、exclamation_count（感叹号数）、question_count（问号数）、uppercase_ratio（大写字母占字母总数比例）、text_sha1（规范化文本的 SHA1，用于近重复检测）。这些特征直接用于异常评论检测（Z-Score / Isolation Forest）与近重复识别。")
-    r.p("（2）用户聚合特征（user_features，475,101 行）：review_count、avg_rating、rating_variance、low_rating_count（1～2 星）、high_rating_count（4～5 星）、first_timestamp、last_timestamp；同时包含 product_count（去重商品数）与派生 review_frequency（日均评论数），用于用户异常行为评分中的活跃度、突发性与评分模式维度。")
-    r.p("（3）商品聚合特征（product_features，21,164 行）：review_count、avg_rating、rating_variance、low_rating_ratio、high_rating_ratio、verified_purchase_ratio，用于商品分层、KMeans 聚类与风险评分的背景指标。")
-    r.p("（4）商品日级特征（daily_product_features，394,455 行）：按 parent_asin + review_date 聚合的每日评论数、平均评分、低评分率、高评分率、max_daily_reviews，是趋势预测月度序列与评论突增特征（burst_score）的输入。")
-    r.p("（5）用户—商品边表（user_product_edges，494,476 行）：以（user_id, parent_asin）为键，权重为评论条数，去重后为 494,031 条唯一边（其中 493,611 条权重为 1，403 条为 2，13 条为 3，2 条为 4，1 条为 5）；用于 GraphX 构图与社区发现。")
-    r.p("（6）商品图片表（product_images，106,054 行）：字段包括 parent_asin、image_index、variant、thumb、large、hi_res、image_url、is_primary，覆盖 21,145 个商品的主图，供 RAG 商品卡与前端展示。")
-    r.p("（7）建模派生特征：情感分类以 title+text 小写文本经 Tokenizer→StopWordsRemover→CountVectorizer（词表 16,384，minDF=3）→IDF 得到 TF-IDF 向量，并拼接 7 维词典/结构特征（标题分、开头分、结论分、正文分、Pros/Cons 计数、词典命中总数）；趋势预测构造 lag_1、lag_2、lag_3、lag_6、lag_12、rolling_mean_3/6/12、lag_growth_3/6 共 10 个滞后特征，只使用 t-1 及更早月份，防止目标泄漏。")
+    r.p("在清洗后的明细表之上构造了 7 组派生特征，每一组都对应下游某一分析任务。各表字段含义逐一说明如下。")
+    r.p(
+        "（1）文本形态特征表（review_text_features，494,476 行）：review_id 为评论全局唯一标识；"
+        "parent_asin 为所属商品的父编号；user_id 为评论者编号；timestamp 为评论毫秒时间戳；"
+        "text_length 为评论正文字符数；title_length 为评论标题字符数；"
+        "exclamation_count 为正文中感叹号个数；question_count 为正文中问号个数；"
+        "uppercase_ratio 为正文大写字母数占字母总数的比例，用于识别全大写等异常文本；"
+        "text_sha1 为规范化正文的 SHA1 哈希值，用于精确重复识别。该表用于异常评论检测与近重复识别。"
+    )
+    r.p(
+        "（2）用户聚合特征表（user_features，475,101 行）：user_id 为用户编号；review_count 为该用户评论总条数；"
+        "avg_rating 为平均评分；rating_variance 为评分方差，反映评分波动程度；"
+        "low_rating_count 为 1 至 2 星评论条数；high_rating_count 为 4 至 5 星评论条数；"
+        "first_timestamp 与 last_timestamp 分别为最早与最晚评论的毫秒时间戳。"
+        "在此基础上，用户异常行为分析进一步派生 product_count（涉及的不同商品数）、"
+        "short_interval_ratio（相邻评论间隔小于 1 小时的比例）与 max_24h_ratio（24 小时内最大评论数占比），"
+        "作为频率、突发性、评分模式与活跃度四维评分的输入。"
+    )
+    r.p(
+        "（3）商品聚合特征表（product_features，21,164 行）：parent_asin 为商品父编号；"
+        "review_count 为商品评论总数；avg_rating 为平均评分；rating_variance 为评分方差；"
+        "low_rating_count 为 1 至 2 星评论条数，low_rating_ratio 为其占评论总数的比例；"
+        "high_rating_count 为 4 至 5 星评论条数，high_rating_ratio 为其占比；"
+        "verified_count 为验证购买评论条数，verified_purchase_ratio 为其占比；"
+        "first_timestamp 与 last_timestamp 分别为该商品最早与最晚评论的毫秒时间戳。"
+        "这些字段用于商品分层、KMeans 聚类与六维风险评分的背景指标。"
+    )
+    r.p(
+        "（4）商品日级特征表（daily_product_features，394,455 行）：按 parent_asin 与 review_date 分组聚合，"
+        "其中 parent_asin 为商品父编号，review_date 为评论日期，review_count 为当日评论数，"
+        "avg_rating 为当日平均评分，low_rating_count 为当日 1 至 2 星评论数，"
+        "low_rating_ratio 为当日低评分率，high_rating_count 为当日 4 至 5 星评论数，"
+        "high_rating_ratio 为当日高评分率。该表按自然月汇总后作为趋势预测月度序列的输入，"
+        "并用于计算评论突增特征 burst_score（近 30 日日均评论数归一化后的分位突增程度）。"
+    )
+    r.p(
+        "（5）用户—商品边表（user_product_edges，494,476 行）：user_id 为用户编号，parent_asin 为商品父编号，"
+        "review_count 为该用户对同一商品的评论条数，作为图边权重；同表另保留 asin、timestamp、rating、"
+        "verified_purchase 与 helpful_vote 便于溯源。按（user_id，parent_asin）归并后得到 494,031 条唯一边"
+        "（其中 493,611 条权重为 1，403 条为 2，13 条为 3，2 条为 4，1 条为 5），用于 GraphX 构图与社区发现。"
+    )
+    r.p(
+        "（6）商品图片表（product_images，106,054 行）：parent_asin 为商品父编号；"
+        "image_index 为图片在商品图片列表中的顺序号；variant 为图片规格类型；"
+        "thumb、large、hi_res 分别为缩略图、大图与高清图地址；image_url 为首选图片地址；"
+        "is_primary 标记该图片是否为主图。该表覆盖 21,145 个商品的主图，供 RAG 商品卡与前端展示。"
+    )
+    r.p(
+        "（7）建模派生特征：情感分类以 title 与 text 拼接并小写化后的文本为输入，"
+        "依次经过分词（Tokenizer）、停用词过滤（StopWordsRemover）、词袋计数（CountVectorizer，词表 16,384，minDF=3）"
+        "与逆文档频率加权（IDF）得到 TF-IDF 向量，并拼接 7 维词典与结构特征："
+        "标题极性分、开头极性分、结论极性分、正文极性分、Pros 计数、Cons 计数与词典命中总数。"
+        "趋势预测构造 10 个滞后特征：lag_1、lag_2、lag_3、lag_6、lag_12 分别为前 1、2、3、6、12 个月的评论量；"
+        "rolling_mean_3、rolling_mean_6、rolling_mean_12 分别为前 3、6、12 个月的滑动平均评论量；"
+        "lag_growth_3、lag_growth_6 为相对前期均值的增长率。全部特征只使用预测月之前的数据，防止目标泄漏。"
+    )
 
     r.h3("2.2.4　预处理结果")
     r.p("预处理前后的关键指标对比如表 2-4 所示：评论记录由 500,000 条降为 494,476 条，字段数由 10 个增加为 11 个，并额外派生出 5 类特征表。")
@@ -263,10 +321,9 @@ def write(r):
     r.h2("2.4　数据一致性与唯一标识设计")
     r.h3("2.4.1　review_id 统一规则")
     r.p(
-        "在项目早期迭代中，不同模块对评论的主键处理并不统一：RAG 曾用 Java hashCode 拼接、部分作业用运行内单调序号、"
-        "另有脚本使用 SHA1 文本哈希，导致“RAG 引用的证据无法在异常检测结果中查到”“重跑作业后 ID 变化”等问题。"
-        "为此，项目将 review_id 统一为一个全局规则（util/ReviewId.scala）："
-        "统一实现如代码 2-4 所示。"
+        "项目将 review_id 定义为全局统一的主键规则（util/ReviewId.scala），"
+        "各模块统一读取该持久化列，保证同一条评论在统计、异常、重复、图计算与 RAG 之间可互相回查。"
+        "规则实现如代码 2-4 所示。"
     )
     r.formula(r"\mathrm{review\_id} = \mathrm{SHA256}\left(\mathrm{user\_id} \parallel \mathrm{parent\_asin} \parallel \mathrm{timestamp} \parallel \mathrm{title} \parallel \mathrm{text}\right)")
     r.p("其中 $\parallel$ 表示字符串拼接，空字段以空串替代；四项内容完全相同的重复记录按数据顺序在哈希值后追加 $\_2$、$\_3$ 消歧，保证 494,476 条记录主键全部唯一。")
@@ -288,12 +345,10 @@ def write(r):
         "}",
     )
     r.p(
-        "该规则在三处落地：① 采集阶段（CollectService）直接生成并写入 review_id 列；② 已有 50 万条数据由一个独立回填脚本"
-        "（backfill_review_id.py）逐行重算并写回 reviews_clean.parquet 与 review_text_features.parquet，同时产出"
-        "backfill_report.json（唯一数、重复组数）；③ 所有 Spark 作业统一经 JobUtils.ensureReviewId() 读取该列，缺失时才按同一公式派生，"
-        "避免各自为政。需要说明的是，23:06 的一次外部文本规范化与去重将数据由 500,000 行变为 494,476 行且不携带 review_id，"
-        "项目随即按新数据重新回填（494,476 条全部唯一、无重复内容），并重启后端重跑了统计、异常、重复、用户、图、风险、趋势、"
-        "聚类、告警入库等全部作业，确保结果与当前数据一致。"
+        "该规则在三处落地：① 采集阶段（CollectService）按同一公式生成并写入 review_id 列；"
+        "② 历史数据由 Spark 作业 ReviewIdBackfillJob 按行序重算并写回 reviews_clean.parquet 与 "
+        "review_text_features.parquet，同时产出 review_id_backfill_report.json（行数、唯一内容组数、重复内容组数与消歧条数）；"
+        "③ 所有 Spark 作业统一经 JobUtils.ensureReviewId() 读取该列，缺失时才按同一公式派生，保证跨模块标识一致。"
     )
 
     r.h3("2.4.2　跨模块数据关联机制")
@@ -303,7 +358,7 @@ def write(r):
         "商品风险结果 product_risk_results 以 parent_asin 为主键，可由评论的 parent_asin 关联。"
         "例如，在 RAG 返回的证据表中点击任一证据编号，即可用该 review_id 在“评论异常检测”“近重复评论”页面查到对应记录；"
         "实测对问题“B00176T9OY 这款商品有哪些主要问题？”返回的 8 条评论证据中，有 4 条直接在 review_anomaly_results 中命中"
-        "（其余为正常评论或非异常文本），验证了“RAG 检索 → 异常检测 → 风险评估”的跨模块链路。"
+        "（其余为正常评论或非异常文本），验证了 RAG 检索、异常检测与风险评估之间的跨模块关联链路。"
     )
     r.p(
         "在表间关联键上，系统形成以下约定：评论级统一用 review_id；用户级统一用 user_id；商品级统一用 parent_asin；"
@@ -371,11 +426,11 @@ def write(r):
     r.h2("2.5　实时流处理与窗口预警")
     r.h3("2.5.1　链路设计")
     r.p(
-        "为覆盖流式处理能力，项目实现了“真实外部实时流/历史回放 → Kafka → Flink 事件时间窗口 → 告警落盘/入库 → Web 展示”的链路。"
+        "为覆盖流式处理能力，项目实现了涵盖真实外部实时流与历史回放、Kafka 消息传输、Flink 事件时间窗口、告警落盘入库以及 Web 展示的链路。"
         "生产者侧有两类入口（共用同一 Kafka topic amazon-reviews-replay，3 分区，消息结构一致）："
         "① LiveStreamProducer 直连 Wikimedia EventStreams 官方 SSE 实时编辑流（约 20~30 条/秒，无需密钥），"
-        "将过滤后的真实新事件映射为同结构消息写入 Kafka（作者→user_id、域名→parent_asin、编辑说明→text、"
-        "简易英文情感词典→rating、到达时刻→event_timestamp），可通过环境变量 LIVE_SOURCE=hn 切换为 Hacker News 低速备选源；"
+        "将过滤后的真实新事件映射为同结构消息写入 Kafka（作者映射为 user_id，域名映射为 parent_asin，编辑说明映射为 text，"
+        "简易英文情感词典映射为 rating，到达时刻映射为 event_timestamp），可通过环境变量 LIVE_SOURCE=hn 切换为 Hacker News 低速备选源；"
         "② ReplayProducer 从 reviews 表按 timestamp 排序读取前 50,000 条历史评论，按 1,000 条/秒限速回放并生成连续 event_timestamp。"
         "FlinkAlertJob 以 KafkaSource 消费（latest 起读，避免重启重放积压；历史回放由 job=replay 显式触发，消费组 flink-alert-g0，并行度 1），"
         "把 event_timestamp 作为事件时间并设置 1 秒乱序容忍水位线、3 秒空闲检测，按 parent_asin 分组进入 5 秒滚动事件时间窗口，"
@@ -492,5 +547,5 @@ def write(r):
         "口径边界：Amazon 官方 Product Advertising API 5.0 不提供评论正文，直接爬取评论页违反服务条款且不稳定，"
         "因此本系统不宣称直连 Amazon 实时评论；本模块使用 Wikimedia EventStreams 官方公开实时流作为真实外部数据源，"
         "按域名聚合编辑事件以复现窗口预警规则，并用简易英文情感词典把文本映射到 1～5 星评分"
-        "（仅作规则演示，不等同于 Amazon 真实评分或刷评标签）。其 Kafka → Flink → 可视化链路与历史回放完全一致。"
+        "（仅作规则演示，不等同于 Amazon 真实评分或刷评标签）。其 Kafka、Flink 与可视化链路与历史回放完全一致。"
     )

@@ -352,7 +352,7 @@ class Report:
         instr = OxmlElement("w:instrText"); instr.set(qn("xml:space"), "preserve")
         instr.text = 'TOC \\o "1-3" \\h \\z \\u'
         fld_sep = OxmlElement("w:fldChar"); fld_sep.set(qn("w:fldCharType"), "separate")
-        t = OxmlElement("w:t"); t.text = "（请在 Word 中右键此处，选择“更新域”→“更新整个目录”生成目录）"
+        t = OxmlElement("w:t"); t.text = "（请在 Word 中右键此处，选择“更新域”中的“更新整个目录”生成目录）"
         fld_end = OxmlElement("w:fldChar"); fld_end.set(qn("w:fldCharType"), "end")
         for el in (fld_begin, instr, fld_sep, t, fld_end):
             run._r.append(el)

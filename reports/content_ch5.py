@@ -40,7 +40,7 @@ def write(r):
         "表5-1　情感分类输入特征说明",
         ["特征组", "维度/类型", "构造方式", "业务含义"],
         [
-            ["文本 TF-IDF", "稀疏数值（词表 16,384）", "title+text 小写 → Tokenizer → StopWordsRemover → CountVectorizer（minDF=3）→ IDF", "评论用词的情感信号"],
+            ["文本 TF-IDF", "稀疏数值（词表 16,384）", "title 与 text 拼接小写后依次经 Tokenizer、StopWordsRemover、CountVectorizer（minDF=3）与 IDF 处理", "评论用词的情感信号"],
             ["词典/结构特征", "7 维数值", "标题/开头/结论/正文四段词典得分 + Pros/Cons 计数 + 词典命中总数", "评论写作结构与先验情感强度"],
             ["类别权重", "1 维数值", r"$w_c = \frac{N}{2N_c}$，按训练集逆频率计算", "缓解正负类不平衡，提高少数类（差评）的代价权重"],
         ],

@@ -37,7 +37,7 @@ def write(r):
         ["序号", "文件名（相对路径）", "功能说明", "对应章节", "行数"],
         [
             ["1", "backend-springboot/.../service/CollectService.scala", "数据采集：流式 JSONL 两遍扫描、选品、特征聚合、Parquet 输出", "2.1", "473"],
-            ["2", "python-algorithms/data-collection/backfill_review_id.py", "统一 review_id 回填/重算与校验报告", "2.2、2.4", "128"],
+            ["2", "backend-springboot/.../spark/ReviewIdBackfillJob.scala", "统一 review_id 回填/重算与校验报告", "2.2、2.4", "188"],
             ["3", "backend-springboot/.../util/ReviewId.scala", "全局统一 review_id 规则（sha256 + 消歧）", "2.4", "37"],
             ["4", "backend-springboot/.../spark/ReviewStatsJob.scala", "统计 5 张表（评分/文本/时间/商品/用户）", "3.1", "209"],
             ["5", "backend-springboot/.../spark/AnomalyDetectionJob.scala", "Z-Score + Isolation Forest 异常评论检测", "3.2", "259"],
@@ -92,7 +92,7 @@ def write(r):
         col_align=["l", "l", "l"],
     )
     r.p("运行步骤：")
-    r.p("（1）准备数据：将 data/collect/processed（reviews_clean.parquet、review_text_features.parquet、product_metadata.parquet、user_product_edges.parquet、product_images.parquet 及特征 CSV）放到正确目录；如从零开始，运行 CollectService（或离线采集脚本）与 backfill_review_id.py 生成带统一 review_id 的数据。")
+    r.p("（1）准备数据：将 data/collect/processed（reviews_clean.parquet、review_text_features.parquet、product_metadata.parquet、user_product_edges.parquet、product_images.parquet 及特征 CSV）放到正确目录；如从零开始，运行 CollectService（或离线采集脚本）与 ReviewIdBackfillJob 生成带统一 review_id 的数据。")
     r.p("（2）启动元数据服务（可选）：docker compose -f docker/compose/hive-compose.yml up -d；本机无 Docker 时可跳过并设置环境变量 AMAZON_USE_HIVE=false。")
     r.p("（3）启动后端（:8085）：设置 JAVA_HOME=D:\\jdk21\\jdk-21.0.11，执行 cd backend-springboot && mvn spring-boot:run（或运行 start-project.ps1）；启动后访问 http://localhost:8085/api/rag/status 验证。")
     r.p("（4）构建前端：cd frontend/vue3-dashboard && npm install && npm run build；后端通过资源映射托管 dist，直接访问 http://localhost:8085 即可（开发模式可 npm run dev 用 5173 端口）。")
@@ -123,6 +123,6 @@ def write(r):
             run = c.paragraphs[0].add_run(v)
             run.font.size = Pt(10.5)
         r.p(f"（1）分工：{role_hint}。【请按本人实际承担的任务填写】")
-        r.p("（2）承担的具体工作：【逐条列出完成的脚本/页面/表/文档与量化成果，例如“完成 CollectService 采集流程，产出 50 万条评论 Parquet；编写 backfill_review_id.py 统一 494,476 条 review_id；参与调试 Louvain 自检与趋势作业的 Spark 4 兼容问题”】")
-        r.p("（3）遇到的问题与解决办法：【按“现象 → 原因 → 解决 → 验证”写 1～2 个真实问题，例如 JDK21+Hive 启动失败、CPU 向量化过慢（int8 量化 3 倍提速）、Spark UnboundRowEncoder 等】")
+        r.p("（2）承担的具体工作：【逐条列出完成的脚本/页面/表/文档与量化成果，例如“完成 CollectService 采集流程，产出 50 万条评论 Parquet；编写 ReviewIdBackfillJob 统一 494,476 条 review_id；参与调试 Louvain 自检与趋势作业的 Spark 4 兼容问题”】")
+        r.p("（3）遇到的问题与解决办法：【按现象、原因、解决办法与验证结果写 1～2 个真实问题，例如 JDK21+Hive 启动失败、CPU 向量化过慢（int8 量化 3 倍提速）、Spark UnboundRowEncoder 等】")
         r.p("（4）收获与不足：【写出技术/工程能力上的收获（如 Spark 调优、跨模块数据一致性、检索系统）以及自身不足与改进计划】")

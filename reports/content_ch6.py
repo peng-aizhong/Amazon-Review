@@ -29,8 +29,9 @@ def write(r):
 
     r.h3("6.1.2　处理流程")
     r.p(
-        "RAG 问答的完整链路为：用户问题 → 会话上下文与商品定位（可选）→ 意图识别 → 查询规范化（中→英检索词）→ "
-        "三路混合检索（products / reviews / analysis）→ 意图路由与证据选取 → 生成回答（LLM 或抽取式）→ 返回回答、"
+        "RAG 问答的完整链路为：接收用户问题，结合会话上下文与商品定位（可选）完成意图识别，"
+        "对查询做中英规范化后执行三路混合检索（products、reviews、analysis），"
+        "经意图路由与证据选取生成回答（LLM 或抽取式），最后返回回答、"
         "证据列表与商品卡（含图片）。各环节的输入输出与实现类如表 6-1 所示，处理流程如图 6-1 所示。"
     )
     r.table(
@@ -40,7 +41,7 @@ def write(r):
             ["上下文定位", "问题、session_id、context_asin", "提取 ASIN / 沿用会话商品 / 商品名搜索点选", "目标商品（可空）", "RagService.sessionContext"],
             ["意图识别", "问题文本", "正则/关键词匹配，识别 5 类意图与是否聚焦低分", "intent（kind、asins、keywords、lowRatingOnly）", "RagService.parseIntent"],
             ["查询规范化", "问题关键词", "QueryNormalizer 中英词表映射、定位词与属性词分离", "英文检索词", "QueryNormalizer"],
-            ["向量化", "规范化检索词", "BertTokenizer(WordPiece, maxLen=128) → ONNX 句向量", "384 维查询向量", "EmbeddingService"],
+            ["向量化", "规范化检索词", "BertTokenizer（WordPiece，maxLen=128）生成 ONNX 句向量", "384 维查询向量", "EmbeddingService"],
             ["混合检索", "检索词、查询向量、商品过滤", "BM25 + KNN + RRF（可选 Reranker）", "Top-K 文档", "HybridRetriever"],
             ["证据组织", "检索结果", "按意图选取商品卡、评论证据（Top8）与分析摘要；附 [证据N] 编号", "answer + evidence + products", "RagService"],
             ["回答生成", "证据、问题", "LLM 生成或抽取式拼接", "回答文本", "RagService.generateAnswer"],
@@ -48,7 +49,7 @@ def write(r):
         font_size=8,
         col_align=["l", "l", "l", "l", "l"],
     )
-    r.figure("6-1", "RAG 智能问答系统处理流程图", "绘制：用户问题 → 意图识别/商品定位 → 查询规范化 → BM25/HNSW 两路检索 → RRF 融合（可选重排）→ 证据组织 → 抽取式/LLM 回答 → 前端展示（含证据编号与商品卡）。")
+    r.figure("6-1", "RAG 智能问答系统处理流程图", "绘制用户问题、意图识别与商品定位、查询规范化、BM25 与 HNSW 两路检索、RRF 融合（可选重排）、证据组织、抽取式或 LLM 回答、前端展示（含证据编号与商品卡）各环节。")
 
     # ------------------------------------------------------------------ 6.2
     r.h2("6.2　知识库构建")
@@ -182,8 +183,8 @@ def write(r):
 
     r.h3("6.3.3　商品定位与多轮会话")
     r.p(
-        "为了做到“不用记 ASIN”，系统按以下优先级确定目标商品：问题中的 ASIN（最高）→ 页面点选的商品（context_asin）→ "
-        "品类/品牌词对全量 21,164 个商品标题打分定位 → 会话上文中记住的商品（session_id）。当问题含“这款/该商品/这个”等指代词"
+        "为了做到“不用记 ASIN”，系统按以下优先级确定目标商品：问题中的 ASIN（最高）、页面点选的商品（context_asin）、"
+        "品类或品牌词对全量 21,164 个商品标题的打分定位结果、会话上文中记住的商品（session_id）。当问题含“这款/该商品/这个”等指代词"
         "且上述方式都定位失败时，系统明确提示用户提供 ASIN 或商品名，而不是随机抓取一个商品。商品定位测试中，品牌 + 品类词"
         "（如“Blink 的相机怎么样”“Audio-Technica 的耳机怎么样”“Midland 的收音机怎么样”）均能定位到对应品牌的商品，商品卡命中率 0.963。"
         "定位与多轮会话规则如表 6-6 所示。"
@@ -239,10 +240,10 @@ def write(r):
         "表6-7　检索模式与关键参数",
         ["模式", "检索路", "候选/输出", "参数", "说明"],
         [
-            ["bm25", "BM25 仅关键词", "topK×4 候选 → topK", "词项最多 24；text 加权 2.0", "可解释、精确匹配强"],
-            ["vec", "HNSW 仅向量", "topK×8（最少 40）→ topK", "余弦相似度；过滤条件下推", "语义匹配、同义改写友好"],
-            ["rrf（默认）", "BM25 + HNSW", "两路并集 → RRF → topK", "RRF k=60", "关键词与语义互补"],
-            ["rrf_rerank", "RRF + 交叉编码器", "RRF 候选池 max(topK×3,24) → 重排 → topK", "ms-marco-MiniLM-L-6-v2（ONNX int8），query+doc 截断 600 字符", "验证重排是否带来增益"],
+            ["bm25", "BM25 仅关键词", "先取 topK×4 候选再截取 topK", "词项最多 24；text 加权 2.0", "可解释、精确匹配强"],
+            ["vec", "HNSW 仅向量", "先取 topK×8（最少 40）候选再截取 topK", "余弦相似度；过滤条件下推", "语义匹配、同义改写友好"],
+            ["rrf（默认）", "BM25 + HNSW", "两路结果取并集后做 RRF 融合并截取 topK", "RRF k=60", "关键词与语义互补"],
+            ["rrf_rerank", "RRF + 交叉编码器", "在 RRF 候选池 max(topK×3,24) 上重排后截取 topK", "ms-marco-MiniLM-L-6-v2（ONNX int8），query+doc 截断 600 字符", "验证重排是否带来增益"],
         ],
         font_size=8,
         col_align=["l", "l", "l", "l", "l"],

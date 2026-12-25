@@ -1,69 +1,124 @@
 <template>
   <div class="user-page">
-    <div class="page-head">
-      <div>
+    <!-- 渐变页头 -->
+    <div class="hero">
+      <div class="hero-glow"></div>
+      <div class="hero-main">
+        <div class="hero-eyebrow">USER BEHAVIOR RISK · 行为特征风险识别</div>
         <h2>用户异常行为分析</h2>
-        <div class="sub">基于行为特征的用户异常风险识别 · 历史数据回放 · 无真实标签口径</div>
+        <div class="hero-sub">基于评论频率、突发性、评分模式与跨商品广度的四维行为画像 · 历史数据回放 · 无真实标签口径</div>
       </div>
-      <div style="display:flex;align-items:center;gap:10px">
-        <a class="btn-primary" style="text-decoration:none;display:inline-block;padding:6px 12px;font-size:12px"
-           href="/api/report/users.csv">导出用户 CSV</a>
-        <span class="scope-badge">历史数据回放 · 无真实标签</span>
+      <div class="hero-actions">
+        <a class="export-btn" href="/api/report/users.csv">导出用户 CSV</a>
+        <span class="hero-badge">◇ 无真实标签口径</span>
       </div>
     </div>
 
     <div class="notice">
-      <strong>口径说明：</strong>本模块识别的是<strong>行为异常候选线索</strong>，不是“刷评用户认定”。
-      数据集中没有真实刷评标签，因此不能计算真实识别准确率；五星评价集中或短时间评论增多只是行为线索，
-      需结合评论内容、商品与人工抽样复核。评论数仅 1～2 条的用户标记为<strong>证据不足</strong>，不参与可靠风险判定。
+      <span class="notice-icon">i</span>
+      <div><strong>口径说明：</strong>本模块识别的是<strong>行为异常候选线索</strong>，不是“刷评用户认定”。
+        数据集中没有真实刷评标签，因此不能计算真实识别准确率；五星评价集中或短时间评论增多只是行为线索，
+        需结合评论内容、商品与人工抽样复核。评论数仅 1～2 条的用户标记为<strong>证据不足</strong>，不参与可靠风险判定。</div>
     </div>
 
+    <!-- KPI 指标卡 -->
     <div class="kpis">
-      <div class="kpi"><div class="kpi-label">分析用户数</div><div class="kpi-val">{{ n(ov.total_users) }}</div><div class="kpi-sub">全量用户行为画像</div></div>
-      <div class="kpi"><div class="kpi-label">异常候选用户</div><div class="kpi-val accent">{{ n(ov.anomaly_candidates) }}</div><div class="kpi-sub">低 / 中 / 高风险合计（可评估）</div></div>
-      <div class="kpi"><div class="kpi-label">高风险用户</div><div class="kpi-val red">{{ n(ov.high_risk_users) }}</div><div class="kpi-sub">风险分 ≥ 0.70 且样本充分</div></div>
-      <div class="kpi"><div class="kpi-label">证据不足用户</div><div class="kpi-val dim">{{ n(ov.insufficient_users) }}</div><div class="kpi-sub">仅 1～2 条评论，不判定风险</div></div>
+      <div class="kpi k-blue">
+        <div class="kpi-top"><span class="kpi-label">分析用户数</span><span class="kpi-icon">◉</span></div>
+        <div class="kpi-val">{{ n(ov.total_users) }}</div>
+        <div class="kpi-sub">全量用户行为画像</div>
+        <div class="kpi-bar"><div class="kpi-fill" style="width:100%"></div></div>
+      </div>
+      <div class="kpi k-indigo">
+        <div class="kpi-top"><span class="kpi-label">异常候选用户</span><span class="kpi-icon">⚑</span></div>
+        <div class="kpi-val">{{ n(ov.anomaly_candidates) }}</div>
+        <div class="kpi-sub">低 / 中 / 风险合计（可评估）· 占可评估 {{ pct(ov.anomaly_candidates, evalTotal) }}%</div>
+        <div class="kpi-bar"><div class="kpi-fill" :style="{ width: barPct(ov.anomaly_candidates, evalTotal) }"></div></div>
+      </div>
+      <div class="kpi k-red">
+        <div class="kpi-top"><span class="kpi-label">高风险用户</span><span class="kpi-icon">▲</span></div>
+        <div class="kpi-val">{{ n(ov.high_risk_users) }}</div>
+        <div class="kpi-sub">风险分 ≥ 0.70 且样本充分</div>
+        <div class="kpi-bar"><div class="kpi-fill" :style="{ width: barPct(ov.high_risk_users, evalTotal) }"></div></div>
+      </div>
+      <div class="kpi k-slate">
+        <div class="kpi-top"><span class="kpi-label">证据不足用户</span><span class="kpi-icon">◇</span></div>
+        <div class="kpi-val">{{ n(ov.insufficient_users) }}</div>
+        <div class="kpi-sub">仅 1～2 条评论，不判定风险 · 占全量 {{ pct(ov.insufficient_users, ov.total_users) }}%</div>
+        <div class="kpi-bar"><div class="kpi-fill" :style="{ width: barPct(ov.insufficient_users, ov.total_users) }"></div></div>
+      </div>
     </div>
 
-    <div class="section-title">风险等级与分数分布</div>
+    <!-- 风险等级与分数分布 -->
+    <div class="section-title"><span class="st-bar"></span>风险等级与分数分布<span class="st-pill">样本充分性校正后</span></div>
     <div class="row3">
-      <div class="panel">
-        <h3>风险等级占比</h3>
-        <div ref="donutRef" class="chart"></div>
+      <div class="panel chart-panel">
+        <div class="panel-head">
+          <h3>风险等级占比</h3>
+          <div class="seg">
+            <button :class="{ on: donutMode === 'eval' }" @click="donutMode = 'eval'; renderCharts()">可评估</button>
+            <button :class="{ on: donutMode === 'all' }" @click="donutMode = 'all'; renderCharts()">全量</button>
+          </div>
+        </div>
+        <div ref="donutRef" class="chart-donut"></div>
+        <div class="donut-legend">
+          <div v-for="d in donutRows" :key="d.key" class="dl-item">
+            <span class="dl-dot" :style="{ background: d.color }"></span>
+            <span class="dl-name">{{ d.name }}</span>
+            <span class="dl-pct">{{ d.pct }}%</span>
+            <span class="dl-cnt">{{ n(d.cnt) }}</span>
+          </div>
+        </div>
       </div>
-      <div class="panel">
-        <h3>异常候选用户分布（放大低 / 中 / 高）</h3>
+      <div class="panel chart-panel">
+        <div class="panel-head"><h3>异常候选分布（放大低 / 中 / 高）</h3><span class="mini-badge">人数</span></div>
         <div ref="candRef" class="chart"></div>
+        <div class="chart-foot">等级阈值：低风险 ≥ 0.40 · 中风险 ≥ 0.55 · 高风险 ≥ 0.70</div>
       </div>
-      <div class="panel">
-        <h3>风险分数分布（不含证据不足）</h3>
+      <div class="panel chart-panel">
+        <div class="panel-head"><h3>风险分数分布（不含证据不足）</h3><span class="mini-badge">{{ n(evalTotal) }} 人</span></div>
         <div ref="histRef" class="chart"></div>
-      </div>
-    </div>
-
-    <div class="panel">
-      <h3>样本充分性分层</h3>
-      <div class="evidence-grid">
-        <div v-for="t in evidenceTiers" :key="t.key" class="ev-card" :class="t.key">
-          <div class="ev-name">{{ t.label }}</div>
-          <div class="ev-cnt">{{ n(evMap[t.key] ? evMap[t.key].cnt : 0) }} <small>人</small></div>
-          <div class="ev-meta">{{ t.rule }} · 置信权重 {{ t.w }}</div>
-          <div class="ev-pct">{{ evMap[t.key] ? evMap[t.key].pct : '0' }}% 的用户</div>
+        <div class="chart-foot">
+          <span><i class="sw" style="background:#4f5df0"></i>&lt; 0.40 正常</span>
+          <span><i class="sw" style="background:#f59e0b"></i>0.40～0.55 低</span>
+          <span><i class="sw" style="background:#ef4444"></i>≥ 0.55 中/高</span>
         </div>
       </div>
     </div>
 
-    <div class="section-title">异常行为特征分析</div>
-    <div class="feat-grid">
-      <div v-for="f in featureCards" :key="f.key" class="feat-card">
-        <div class="feat-top"><span class="feat-icon">{{ f.icon }}</span><span class="feat-name">{{ f.title }}</span></div>
-        <div class="feat-desc">{{ f.desc }}</div>
-        <div class="feat-bar"><div class="feat-fill" :style="{ width: Math.round((f.avg || 0) * 100) + '%' }"></div></div>
-        <div class="feat-foot"><span>用户平均得分 <b>{{ fmt(f.avg) }}</b></span><span>触发规则 <b>{{ n(ruleMap[f.rule] || 0) }}</b> 人</span></div>
+    <!-- 样本充分性分层 -->
+    <div class="panel">
+      <div class="panel-head"><h3>样本充分性分层</h3><span class="mini-badge">置信权重 × 原始分 = 最终风险分</span></div>
+      <div class="evidence-grid">
+        <div v-for="t in evidenceTiers" :key="t.key" class="ev-card" :class="t.key">
+          <div class="ev-top"><span class="ev-name">{{ t.label }}</span><span class="ev-weight">w = {{ t.w }}</span></div>
+          <div class="ev-cnt">{{ n(evMap[t.key] ? evMap[t.key].cnt : 0) }} <small>人</small></div>
+          <div class="ev-bar"><div class="ev-fill" :style="{ width: barPct(evMap[t.key] ? evMap[t.key].cnt : 0, ov.total_users) }"></div></div>
+          <div class="ev-meta">{{ t.rule }} · <b>{{ evMap[t.key] ? evMap[t.key].pct : '0' }}%</b> 的用户</div>
+        </div>
       </div>
     </div>
 
-    <div class="section-title">风险评估模型说明与因素贡献</div>
+    <!-- 异常行为特征分析 -->
+    <div class="section-title"><span class="st-bar"></span>异常行为特征分析<span class="st-pill">四维得分 + 规则命中</span></div>
+    <div class="feat-layout">
+      <div class="feat-grid">
+        <div v-for="f in featureCards" :key="f.key" class="feat-card">
+          <div class="feat-top"><span class="feat-icon" :class="f.key">{{ f.icon }}</span><span class="feat-name">{{ f.title }}</span></div>
+          <div class="feat-desc">{{ f.desc }}</div>
+          <div class="feat-bar"><div class="feat-fill" :class="f.key" :style="{ width: Math.round((f.avg || 0) * 100) + '%' }"></div></div>
+          <div class="feat-foot"><span>平均得分 <b>{{ fmt(f.avg) }}</b></span><span>规则命中 <b>{{ n(ruleMap[f.rule] || 0) }}</b> 人</span></div>
+        </div>
+      </div>
+      <div class="panel feat-charts">
+        <div class="panel-head"><h3>四维特征画像与规则命中</h3><span class="mini-badge">可评估用户</span></div>
+        <div ref="radarRef" class="chart-radar"></div>
+        <div ref="ruleRef" class="chart-rule"></div>
+      </div>
+    </div>
+
+    <!-- 模型说明与因素贡献 -->
+    <div class="section-title"><span class="st-bar"></span>风险评估模型说明与因素贡献</div>
     <div class="row">
       <div class="panel">
         <h3>UserRisk 计算模型</h3>
@@ -101,10 +156,12 @@
       </div>
     </div>
 
+    <!-- 候选明细表 -->
     <div class="panel">
-      <h3>异常候选用户明细
+      <div class="panel-head">
+        <h3>异常候选用户明细</h3>
         <span class="hint-inline">按风险分排序，默认排除证据不足用户；点击“行为证据”查看评论时间线与四维贡献</span>
-      </h3>
+      </div>
       <div class="filters">
         <label>风险等级
           <select v-model="level" @change="loadList">
@@ -156,7 +213,7 @@
           </tbody>
         </table>
       </div>
-      <div class="foot-note">提示：点击用户 ID 可复制完整标识；“证据不足”用户不参与可靠风险排序，仅在选择该筛选时展示示例。</div>
+      <div class="foot-note">提示：点击用户 ID 可进入用户画像详情；“证据不足”用户不参与可靠风险排序，仅在选择该筛选时展示示例。</div>
     </div>
 
     <!-- 用户详情抽屉 -->
@@ -207,7 +264,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import api from '../api.js'
 import { reasonText, evText, userLvText } from '../labels.js'
@@ -217,6 +274,7 @@ const items = ref([])
 const level = ref('all')
 const minReviews = ref('')
 const sortBy = ref('risk')
+const donutMode = ref('eval')
 const focus = ref(null)
 const drawer = ref(false)
 const detailProfile = ref({})
@@ -224,14 +282,39 @@ const timeline = ref([])
 const donutRef = ref(null)
 const candRef = ref(null)
 const histRef = ref(null)
+const radarRef = ref(null)
+const ruleRef = ref(null)
 const contribRef = ref(null)
 
-const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : (v ?? '—') }
+const fmt = (v) => { const x = Number(v); return Number.isFinite(x) ? x.toFixed(3) : (v ?? '—') }
 const n = (v) => Number(v || 0).toLocaleString('zh-CN')
 const arr = (d) => Array.isArray(d) ? d : []
 const shortId = (v) => v ? (v.length > 14 ? v.slice(0, 12) + '…' : v) : ''
-const ruleText = (v) => v ? String(v).replaceAll('；', '；') : ''
+const ruleText = (v) => v ? String(v) : ''
+const pct = (a, b) => { const x = Number(b || 0); return x > 0 ? (100 * Number(a || 0) / x).toFixed(2) : '0.00' }
+const barPct = (a, b) => Math.min(100, Math.max(0, Number(pct(a, b)))) + '%'
 
+const labelMap = { normal: '正常', low: '低风险', medium: '中风险', high: '高风险', insufficient: '证据不足' }
+const colorMap = { normal: '#10b981', low: '#3b82f6', medium: '#f59e0b', high: '#ef4444', insufficient: '#cbd5e1' }
+const ruleLabel = {
+  burst_reviews: '短时密集评论', wide_coverage: '跨商品覆盖广', high_frequency: '评论频率高',
+  extreme_rating_pattern: '极端评分模式', high_24h_burst: '24h 集中≥5 条', composite_high: '综合分≥0.60'
+}
+
+const levelDist = computed(() => arr(ov.value.level_dist))
+const evalTotal = computed(() => levelDist.value.filter(r => r.anomaly_level !== 'insufficient')
+  .reduce((s, r) => s + Number(r.cnt || 0), 0))
+const donutRows = computed(() => {
+  const rows = donutMode.value === 'eval'
+    ? levelDist.value.filter(r => r.anomaly_level !== 'insufficient')
+    : levelDist.value
+  const tot = rows.reduce((s, r) => s + Number(r.cnt || 0), 0)
+  return rows.map(r => ({
+    key: r.anomaly_level, name: labelMap[r.anomaly_level] || r.anomaly_level,
+    cnt: Number(r.cnt || 0), color: colorMap[r.anomaly_level] || '#888',
+    pct: tot > 0 ? (100 * Number(r.cnt || 0) / tot).toFixed(2) : '0.00'
+  }))
+})
 const evMap = computed(() => {
   const m = {}
   arr(ov.value.evidence_dist).forEach(r => { m[r.evidence_level] = r })
@@ -271,59 +354,121 @@ function setChart(el, option) {
 }
 
 function renderCharts() {
-  const dist = arr(ov.value.level_dist)
-  const labelMap = { normal: '正常', low: '低风险', medium: '中风险', high: '高风险', insufficient: '证据不足' }
-  const colorMap = { normal: '#10b981', low: '#3b82f6', medium: '#f59e0b', high: '#ef4444', insufficient: '#cbd5e1' }
+  const rows = donutRows.value
+  const tot = rows.reduce((s, r) => s + r.cnt, 0)
   setChart(donutRef.value, {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'item', formatter: p => `${p.name}<br/>${Number(p.value).toLocaleString()} 人（${p.percent}%）` },
-    legend: { bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: '#5a6785', fontSize: 11 } },
+    graphic: [
+      { type: 'text', left: 'center', top: '40%', style: { text: n(tot), fill: '#1a2236', font: '800 22px Inter, sans-serif', textAlign: 'center' } },
+      { type: 'text', left: 'center', top: '56%', style: { text: donutMode.value === 'eval' ? '可评估用户' : '全量用户', fill: '#8b97ad', font: '11px Inter, sans-serif', textAlign: 'center' } }
+    ],
     series: [{
-      type: 'pie', radius: ['42%', '68%'], center: ['50%', '44%'], avoidLabelOverlap: true,
-      label: { formatter: '{b}\n{d}%', color: '#1a2236', fontSize: 11 },
-      data: dist.map(r => ({ name: labelMap[r.anomaly_level] || r.anomaly_level, value: Number(r.cnt), itemStyle: { color: colorMap[r.anomaly_level] || '#888' } }))
+      type: 'pie', radius: ['58%', '80%'], center: ['50%', '50%'],
+      label: { show: false }, labelLine: { show: false },
+      itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 5 },
+      emphasis: { scaleSize: 5 },
+      data: rows.map(r => ({ name: r.name, value: r.cnt, itemStyle: { color: r.color } }))
     }]
   })
-  const cand = dist.filter(r => ['low', 'medium', 'high'].includes(r.anomaly_level))
+
+  const cand = levelDist.value.filter(r => ['high', 'medium', 'low'].includes(r.anomaly_level))
+  const candMax = Math.max(4, ...cand.map(r => Number(r.cnt || 0))) * 1.3
   setChart(candRef.value, {
     backgroundColor: 'transparent',
-    grid: { left: 66, right: 56, top: 16, bottom: 24 },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
-    yAxis: { type: 'category', data: cand.map(r => labelMap[r.anomaly_level]), axisLabel: { color: '#5a6785' } },
+    grid: { left: 62, right: 64, top: 16, bottom: 24 },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: ps => `${ps[0].name}：<b>${ps[0].value} 人</b>` },
+    xAxis: { type: 'value', max: candMax, axisLabel: { color: '#8b97ad', fontSize: 10 }, splitLine: { lineStyle: { color: '#eef1f8' } } },
+    yAxis: { type: 'category', data: cand.map(r => labelMap[r.anomaly_level]), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#5a6785', fontSize: 11 } },
     series: [{
-      type: 'bar', barWidth: 22,
-      data: cand.map(r => ({ value: Number(r.cnt), itemStyle: { color: colorMap[r.anomaly_level], borderRadius: [0, 6, 6, 0] } })),
-      label: { show: true, position: 'right', color: '#1a2236', formatter: p => `${p.value} 人` }
+      type: 'bar', barWidth: 20, showBackground: true, backgroundStyle: { color: '#f1f4fb', borderRadius: 6 },
+      data: cand.map(r => {
+        const c = colorMap[r.anomaly_level]
+        return { value: Number(r.cnt), itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: c }, { offset: 1, color: c === '#3b82f6' ? '#60a5fa' : c === '#f59e0b' ? '#fbbf24' : '#f87171' }] }, borderRadius: [0, 6, 6, 0] } }
+      }),
+      label: { show: true, position: 'right', color: '#1a2236', fontWeight: 600, formatter: p => `${p.value} 人` }
     }]
   })
+
   const hist = arr(ov.value.score_hist)
+  const histColors = hist.map(r => {
+    const low = parseFloat(String(r.bucket).split('~')[0]) || 0
+    if (low < 0.40) return '#4f5df0'
+    if (low < 0.55) return '#f59e0b'
+    return '#ef4444'
+  })
   setChart(histRef.value, {
     backgroundColor: 'transparent',
-    grid: { left: 40, right: 14, top: 16, bottom: 46 },
-    tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: hist.map(r => r.bucket), axisLabel: { color: '#5a6785', rotate: 35, fontSize: 10 } },
-    yAxis: { type: 'value', axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
-    series: [{ type: 'bar', data: hist.map(r => Number(r.cnt)), barWidth: '72%', itemStyle: { color: '#4f5df0', borderRadius: [5, 5, 0, 0] } }]
+    grid: { left: 38, right: 14, top: 22, bottom: 44 },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: { type: 'category', data: hist.map(r => r.bucket), axisLine: { color: '#e6eaf2' }, axisTick: { show: false }, axisLabel: { color: '#8b97ad', rotate: 35, fontSize: 9 } },
+    yAxis: { type: 'value', axisLabel: { color: '#8b97ad', fontSize: 10 }, splitLine: { lineStyle: { color: '#eef1f8' } } },
+    series: [
+      { type: 'bar', data: hist.map((r, i) => ({ value: Number(r.cnt), itemStyle: { color: histColors[i], borderRadius: [5, 5, 0, 0] } })), barWidth: '62%', z: 2 },
+      { type: 'line', smooth: true, symbol: 'circle', symbolSize: 5, data: hist.map(r => Number(r.cnt)), lineStyle: { color: '#06b6d4', width: 2 }, itemStyle: { color: '#06b6d4' }, z: 3 }
+    ]
+  })
+
+  const f = arr(ov.value.feature_stats)[0] || {}
+  setChart(radarRef.value, {
+    backgroundColor: 'transparent',
+    tooltip: {},
+    radar: {
+      radius: '66%', center: ['50%', '52%'], splitNumber: 4,
+      indicator: [
+        { name: 'Burst 突发', max: 1 }, { name: 'Rating 评分', max: 1 },
+        { name: 'Frequency 频率', max: 1 }, { name: 'Activity 跨商品', max: 1 }
+      ],
+      axisName: { color: '#5a6785', fontSize: 10 },
+      splitLine: { lineStyle: { color: '#e6eaf2' } },
+      splitArea: { areaStyle: { color: ['rgba(79,93,240,.03)', 'rgba(255,255,255,0)'] } },
+      axisLine: { lineStyle: { color: '#e6eaf2' } }
+    },
+    series: [{
+      type: 'radar', symbolSize: 4,
+      data: [{ value: [Number(f.avg_burst || 0), Number(f.avg_rating_pattern || 0), Number(f.avg_frequency || 0), Number(f.avg_activity || 0)], name: '平均得分',
+        lineStyle: { color: '#4f5df0', width: 2 }, itemStyle: { color: '#4f5df0' },
+        areaStyle: { color: { type: 'radial', colorStops: [{ offset: 0, color: 'rgba(79,93,240,.30)' }, { offset: 1, color: 'rgba(59,130,246,.08)' }] } } }]
+    }]
+  })
+
+  const rules = arr(ov.value.rule_hits).slice().sort((a, b) => Number(b.cnt || 0) - Number(a.cnt || 0))
+  setChart(ruleRef.value, {
+    backgroundColor: 'transparent',
+    grid: { left: 98, right: 40, top: 6, bottom: 18 },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: ps => `${ps[0].name}：<b>${ps[0].value} 人</b>` },
+    xAxis: { type: 'value', axisLabel: { color: '#8b97ad', fontSize: 9 }, splitLine: { lineStyle: { color: '#eef1f8' } } },
+    yAxis: { type: 'category', inverse: true, data: rules.map(r => ruleLabel[r.rule] || r.rule), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#5a6785', fontSize: 10 } },
+    series: [{
+      type: 'bar', barWidth: 11,
+      data: rules.map((r, i) => ({ value: Number(r.cnt || 0), itemStyle: { color: i < 2 ? '#4f5df0' : '#93a4f7', borderRadius: [0, 4, 4, 0] } })),
+      label: { show: true, position: 'right', color: '#5a6785', fontSize: 10 }
+    }]
   })
 }
 
-function renderContrib(r) {
+async function renderContrib(r) {
   if (!r) return
+  if (!contribRef.value) { await nextTick(); if (!contribRef.value) return }
   setChart(contribRef.value, {
     backgroundColor: 'transparent',
-    grid: { left: 92, right: 36, top: 8, bottom: 18 },
+    grid: { left: 92, right: 42, top: 8, bottom: 18 },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    xAxis: { type: 'value', max: Math.max(0.7, Number(r.user_risk_score) * 1.25), axisLabel: { color: '#5a6785' }, splitLine: { lineStyle: { color: '#e6eaf2' } } },
-    yAxis: { type: 'category', data: ['Activity', 'RatingPattern', 'Burst', 'Frequency'], axisLabel: { color: '#5a6785', fontSize: 11 } },
+    xAxis: { type: 'value', max: Math.max(0.7, Number(r.user_risk_score) * 1.25), axisLabel: { color: '#8b97ad', fontSize: 10 }, splitLine: { lineStyle: { color: '#eef1f8' } } },
+    yAxis: { type: 'category', data: ['Activity', 'RatingPattern', 'Burst', 'Frequency'], axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#5a6785', fontSize: 11 } },
     series: [{
-      type: 'bar', barWidth: 16,
+      type: 'bar', barWidth: 16, showBackground: true, backgroundStyle: { color: '#f1f4fb', borderRadius: 6 },
       data: [Number(r.contrib_activity), Number(r.contrib_rating_pattern), Number(r.contrib_burst), Number(r.contrib_frequency)],
-      itemStyle: { color: '#4f5df0', borderRadius: [0, 5, 5, 0] },
+      itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: '#4f5df0' }, { offset: 1, color: '#3b82f6' }] }, borderRadius: [0, 5, 5, 0] },
       label: { show: true, position: 'right', color: '#1a2236', formatter: p => p.value.toFixed(3) }
     }]
   })
 }
+
+const onResize = () => [donutRef, candRef, histRef, radarRef, ruleRef, contribRef].forEach(r => {
+  const el = r.value
+  if (el) { const inst = echarts.getInstanceByDom(el); if (inst) inst.resize() }
+})
 
 async function loadList() {
   const params = { level: level.value, limit: 30 }
@@ -351,6 +496,7 @@ async function copyId(id) {
 }
 
 onMounted(async () => {
+  window.addEventListener('resize', onResize)
   try {
     ov.value = await api.usersOverview()
     await loadList()
@@ -358,62 +504,149 @@ onMounted(async () => {
     renderCharts()
   } catch (e) { /* 接口报错由页面空态体现 */ }
 })
+onUnmounted(() => window.removeEventListener('resize', onResize))
 </script>
 
 <style scoped>
 .user-page { display: flex; flex-direction: column; gap: 14px; }
-.page-head { display: flex; justify-content: space-between; align-items: center; }
-.page-head h2 { margin: 0; font-size: 20px; }
-.sub { font-size: 12px; color: var(--text-3); margin-top: 4px; }
-.scope-badge { font-size: 11.5px; color: var(--amber); background: rgba(245,158,11,.10); border: 1px solid rgba(245,158,11,.28); padding: 4px 12px; border-radius: 999px; }
-.notice { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 10px 14px; font-size: 12px; line-height: 1.7; }
+.hero {
+  position: relative; overflow: hidden; border-radius: 16px; padding: 20px 24px;
+  background: linear-gradient(120deg, #3546d8 0%, #4f5df0 48%, #3b82f6 100%);
+  color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  box-shadow: 0 10px 28px rgba(79, 93, 240, .24);
+}
+.hero-glow {
+  position: absolute; right: -60px; top: -120px; width: 360px; height: 360px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,255,255,.24), transparent 65%); pointer-events: none;
+}
+.hero-main, .hero-actions { position: relative; z-index: 1; }
+.hero-eyebrow { font-size: 10.5px; letter-spacing: 1.4px; opacity: .82; font-weight: 650; }
+.hero h2 { color: #fff; margin: 5px 0 4px; font-size: 22px; }
+.hero-sub { font-size: 12px; opacity: .88; }
+.hero-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.export-btn {
+  text-decoration: none; background: rgba(255,255,255,.96); color: #3b48d6;
+  padding: 8px 14px; border-radius: 9px; font-size: 12px; font-weight: 700;
+  box-shadow: 0 3px 10px rgba(15,23,42,.12); transition: transform .15s;
+}
+.export-btn:hover { transform: translateY(-1px); }
+.hero-badge {
+  font-size: 11px; font-weight: 650; color: #fff; padding: 6px 12px; border-radius: 999px;
+  background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.32);
+}
+.notice {
+  background: linear-gradient(90deg, #fffbeb, #fffdf5);
+  border: 1px solid #fde68a; border-left: 4px solid #f59e0b;
+  color: #92400e; border-radius: 11px; padding: 10px 14px;
+  font-size: 12px; line-height: 1.7; display: flex; gap: 10px; align-items: flex-start;
+}
+.notice-icon {
+  width: 18px; height: 18px; border-radius: 50%; background: #f59e0b; color: #fff;
+  display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; flex-shrink: 0; margin-top: 2px;
+}
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); }
-.kpi-label { font-size: 12px; color: var(--text-2); }
-.kpi-val { font-size: 26px; font-weight: 750; margin: 6px 0 2px; color: var(--text); }
-.kpi-val.accent { color: var(--brand); }
-.kpi-val.red { color: var(--red); }
-.kpi-val.dim { color: var(--text-3); }
-.kpi-sub { font-size: 11px; color: var(--text-3); }
-.section-title { font-size: 14px; font-weight: 700; color: var(--text); margin-top: 4px; padding-left: 2px; }
+.kpi {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px 16px 12px; box-shadow: var(--shadow); position: relative; overflow: hidden;
+  transition: transform .18s, box-shadow .18s;
+}
+.kpi:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+.kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+.kpi.k-blue::before { background: linear-gradient(180deg, #3b82f6, #06b6d4); }
+.kpi.k-indigo::before { background: linear-gradient(180deg, #4f5df0, #8b5cf6); }
+.kpi.k-red::before { background: linear-gradient(180deg, #ef4444, #f97316); }
+.kpi.k-slate::before { background: linear-gradient(180deg, #94a3b8, #cbd5e1); }
+.kpi-top { display: flex; justify-content: space-between; align-items: center; }
+.kpi-label { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.kpi-icon { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 13px; }
+.k-blue .kpi-icon { background: #eff6ff; color: #3b82f6; }
+.k-indigo .kpi-icon { background: #eef0ff; color: #4f5df0; }
+.k-red .kpi-icon { background: #fef2f2; color: #ef4444; }
+.k-slate .kpi-icon { background: #f1f5f9; color: #64748b; }
+.kpi-val { font-size: 27px; font-weight: 800; margin: 6px 0 2px; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+.k-indigo .kpi-val { color: var(--brand); }
+.k-red .kpi-val { color: var(--red); }
+.k-slate .kpi-val { color: #64748b; }
+.kpi-sub { font-size: 11px; color: var(--text-3); min-height: 16px; }
+.kpi-bar { height: 4px; border-radius: 999px; background: var(--bg-soft); margin-top: 10px; overflow: hidden; }
+.kpi-fill { height: 100%; border-radius: 999px; transition: width .5s; }
+.k-blue .kpi-fill { background: linear-gradient(90deg, #3b82f6, #06b6d4); }
+.k-indigo .kpi-fill { background: linear-gradient(90deg, #4f5df0, #8b5cf6); }
+.k-red .kpi-fill { background: linear-gradient(90deg, #ef4444, #f97316); }
+.k-slate .kpi-fill { background: linear-gradient(90deg, #94a3b8, #cbd5e1); }
+.section-title { font-size: 15px; font-weight: 750; color: var(--text); margin-top: 4px; display: flex; align-items: center; gap: 9px; }
+.st-bar { width: 4px; height: 16px; border-radius: 3px; background: var(--grad); }
+.st-pill { font-size: 10.5px; font-weight: 600; color: var(--brand); background: rgba(79,93,240,.09); border: 1px solid rgba(79,93,240,.18); padding: 2px 9px; border-radius: 999px; }
 .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .row { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
-.chart { height: 240px; }
-.chart-sm { height: 170px; }
-.panel h3 { font-size: 14px; margin: 0 0 10px; display: flex; align-items: baseline; gap: 8px; }
-.hint-inline { font-size: 11px; font-weight: 400; color: var(--text-3); }
+.chart-panel { display: flex; flex-direction: column; margin-bottom: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.panel h3 { margin: 0; font-size: 13.5px; }
+.mini-badge { font-size: 10.5px; color: var(--text-3); background: var(--bg-soft); padding: 3px 9px; border-radius: 999px; }
+.seg { display: inline-flex; background: var(--bg-soft); border-radius: 8px; padding: 2px; }
+.seg button { border: none; background: transparent; padding: 3px 9px; font-size: 11px; border-radius: 6px; color: var(--text-2); box-shadow: none; }
+.seg button:hover { transform: none; color: var(--brand); background: transparent; }
+.seg button.on { background: #fff; color: var(--brand); font-weight: 700; box-shadow: 0 1px 4px rgba(16,24,40,.10); }
+.chart-donut { height: 175px; }
+.donut-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 4px; }
+.dl-item { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-2); }
+.dl-dot { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0; }
+.dl-name { flex: 1; }
+.dl-pct { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.dl-cnt { color: var(--text-3); min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
+.chart { height: 226px; }
+.chart-foot { display: flex; gap: 12px; flex-wrap: wrap; font-size: 10px; color: var(--text-3); margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.chart-foot span { display: inline-flex; align-items: center; gap: 4px; }
+.sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .evidence-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.ev-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); }
+.ev-card { border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; background: var(--panel-2); }
 .ev-card.insufficient { border-left: 3px solid #cbd5e1; }
 .ev-card.low_confidence { border-left: 3px solid #3b82f6; }
 .ev-card.preliminary { border-left: 3px solid #f59e0b; }
 .ev-card.reliable { border-left: 3px solid #10b981; }
+.ev-top { display: flex; justify-content: space-between; align-items: center; }
 .ev-name { font-size: 12px; font-weight: 700; }
-.ev-cnt { font-size: 20px; font-weight: 750; margin: 4px 0; }
+.ev-weight { font-family: var(--mono); font-size: 10px; color: var(--brand); background: rgba(79,93,240,.09); padding: 2px 6px; border-radius: 5px; }
+.ev-cnt { font-size: 20px; font-weight: 800; margin: 5px 0; font-variant-numeric: tabular-nums; }
 .ev-cnt small { font-size: 11px; font-weight: 400; color: var(--text-3); }
-.ev-meta, .ev-pct { font-size: 11px; color: var(--text-3); }
-.feat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.feat-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 14px; box-shadow: var(--shadow); }
+.ev-bar { height: 5px; background: #e9edf6; border-radius: 999px; overflow: hidden; }
+.ev-fill { height: 100%; border-radius: 999px; background: var(--grad); }
+.ev-meta { font-size: 11px; color: var(--text-3); margin-top: 7px; }
+.feat-layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+.feat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.feat-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
 .feat-top { display: flex; align-items: center; gap: 8px; }
-.feat-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(79,93,240,.10); color: var(--brand); font-size: 15px; }
-.feat-name { font-size: 13px; font-weight: 700; }
-.feat-desc { font-size: 11px; color: var(--text-3); margin: 8px 0 10px; min-height: 30px; }
+.feat-icon { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 14px; }
+.feat-icon.burst { background: #fffbeb; color: #f59e0b; }
+.feat-icon.rating { background: #fef2f2; color: #ef4444; }
+.feat-icon.freq { background: #eef0ff; color: #4f5df0; }
+.feat-icon.act { background: #ecfeff; color: #06b6d4; }
+.feat-name { font-size: 12.5px; font-weight: 700; }
+.feat-desc { font-size: 11px; color: var(--text-3); margin: 7px 0 9px; }
 .feat-bar { height: 6px; background: var(--bg-soft); border-radius: 999px; overflow: hidden; }
-.feat-fill { height: 100%; background: var(--grad); border-radius: 999px; }
-.feat-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin-top: 8px; }
-.formula { background: var(--panel-2); border: 1px dashed var(--border-strong); border-radius: 9px; padding: 10px 12px; font-family: var(--mono); font-size: 12px; color: var(--brand); margin-bottom: 10px; }
+.feat-fill { height: 100%; border-radius: 999px; }
+.feat-fill.burst { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+.feat-fill.rating { background: linear-gradient(90deg, #ef4444, #f87171); }
+.feat-fill.freq { background: linear-gradient(90deg, #4f5df0, #818cf8); }
+.feat-fill.act { background: linear-gradient(90deg, #06b6d4, #67e8f9); }
+.feat-foot { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-2); margin-top: 7px; }
+.feat-charts { margin-bottom: 0; }
+.chart-radar { height: 175px; }
+.chart-rule { height: 155px; }
+.formula { background: linear-gradient(135deg, #f3f5ff, #eef6ff); border: 1px dashed #b9c3f8; border-radius: 9px; padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; color: var(--brand); margin-bottom: 10px; }
 .model-note { font-size: 11.5px; color: var(--text-2); line-height: 1.7; margin-top: 10px; }
 .mini { font-size: 11.5px; }
 .mini th, .mini td { padding: 6px 8px; }
 .focus-id { display: flex; align-items: center; gap: 8px; }
 .focus-meta { font-size: 11.5px; color: var(--text-2); margin: 8px 0; }
 .focus-rule { font-size: 11.5px; color: var(--text-2); background: var(--panel-2); border-radius: 8px; padding: 8px 10px; line-height: 1.6; }
+.chart-sm { height: 170px; }
+.hint-inline { font-size: 11px; font-weight: 400; color: var(--text-3); }
 .filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--text-2); }
 .filters select { margin-left: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); }
 .btn { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--panel); cursor: pointer; }
 .result-cnt { margin-left: auto; font-size: 11px; color: var(--text-3); }
 .table-wrap { overflow-x: auto; }
-table { width: 100%; font-size: 12px; }
 .uid { cursor: pointer; }
 .uid:hover { color: var(--brand); }
 .copy { font-size: 10px; color: var(--text-3); }
@@ -424,7 +657,8 @@ table { width: 100%; font-size: 12px; }
 .ev-tag.preliminary { background: #fffbeb; color: #d97706; }
 .ev-tag.reliable { background: #ecfdf5; color: #059669; }
 tr.active { background: rgba(79,93,240,.05); }
-.link-btn { border: none; background: none; color: var(--brand); cursor: pointer; font-size: 11.5px; padding: 0; }
+.link-btn { border: none; background: none; color: var(--brand); cursor: pointer; font-size: 11.5px; padding: 0; box-shadow: none; }
+.link-btn:hover { transform: none; background: none; }
 .foot-note { font-size: 11px; color: var(--text-3); margin-top: 8px; }
 .empty { color: var(--text-3); font-size: 12px; padding: 20px; text-align: center; }
 .drawer-mask { position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.35); display: flex; justify-content: flex-end; }
@@ -445,8 +679,13 @@ tr.active { background: rgba(79,93,240,.05); }
 .gap { color: var(--brand); }
 .tl-prod { font-size: 12px; font-weight: 650; margin: 5px 0 3px; }
 .tl-text { font-size: 11.5px; color: var(--text-3); }
-@media (max-width: 1100px) {
-  .kpis, .feat-grid, .evidence-grid { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 1200px) {
+  .row3 { grid-template-columns: 1fr 1fr; }
+  .feat-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .kpis, .evidence-grid { grid-template-columns: repeat(2, 1fr); }
   .row3, .row { grid-template-columns: 1fr; }
+  .hero { flex-direction: column; align-items: flex-start; }
 }
 </style>

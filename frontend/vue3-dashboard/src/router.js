@@ -11,7 +11,6 @@ import Clusters from './views/Clusters.vue'
 import Explainability from './views/Explainability.vue'
 import Trend from './views/Trend.vue'
 import Alert from './views/Alert.vue'
-import Jobs from './views/Jobs.vue'
 import HiveSql from './views/HiveSql.vue'
 import RagChat from './views/RagChat.vue'
 import Agent from './views/Agent.vue'
@@ -37,7 +36,6 @@ const routes = [
   { path: '/compare', component: Compare, meta: { title: '商品对比分析', icon: '⇄' } },
   { path: '/product', component: ProductDetail, meta: { title: '商品详情分析', icon: '◍' } },
   { path: '/user', component: UserDetail, meta: { title: '用户画像详情', icon: '☺' } },
-  { path: '/jobs', component: Jobs, meta: { title: '实验任务', icon: '▶' } },
   { path: '/sql', component: HiveSql, meta: { title: 'Hive 数据分析', icon: '⌗' } }
 ]
 

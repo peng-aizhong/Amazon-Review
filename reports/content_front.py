@@ -73,7 +73,7 @@ def write(r):
         "实验结果表明：情感分类逻辑回归测试集 Accuracy 达 0.9396、Macro-F1 达 0.9107、AUC 达 0.9748，优于朴素贝叶斯基线；"
         "识别异常评论线索 77,590 条（15.69%）、近重复评论对 73,989 对、用户异常候选 6 人（低/中风险，另 473,179 人证据不足）、"
         "高风险商品 3,354 个（15.85%）；四种检索模式的 Hit@8 为 0.5556～0.6296，引用准确率与抽取式忠实度均为 1.0；"
-        "系统 13 项数据完整性检查全部通过，35 个数据接口均返回有效数据，15 个页面无 JavaScript 运行时报错。"
+        "系统 13 项数据完整性检查全部通过，35 个数据接口均返回有效数据，18 个页面无 JavaScript 运行时报错。"
     )
     r.p(abstract)
     p = doc.add_paragraph()
@@ -231,7 +231,7 @@ def write(r):
             ["后端与前端", "Spring Boot 3.2.0；Vue 3.5.13 + Vue Router 4.5.0 + ECharts 5.5.1 + Axios 1.7.9；Vite 5.4.11；Node 22.23.4"],
             ["Python 环境", "Python 3.11.15（pyarrow、pandas、numpy、onnxruntime、torch 等）"],
             ["容器化", "Docker Compose：backend、frontend、kafka、kafka-init、alert-worker（镜像基于 maven:3.9-eclipse-temurin-21 与 eclipse-temurin:21-jre）"],
-            ["浏览器", "Chrome / Edge（Playwright 无头浏览器逐页验证 15 个页面，0 个 JS 报错）"],
+            ["浏览器", "Chrome / Edge（Playwright 无头浏览器逐页验证 18 个页面，0 个 JS 报错）"],
         ],
         font_size=8.5,
         col_align=["c", "l"],

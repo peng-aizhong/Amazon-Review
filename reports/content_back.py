@@ -92,8 +92,8 @@ def write(r):
     r.p("（2）启动元数据服务（可选）：docker compose -f docker/compose/hive-compose.yml up -d；本机无 Docker 时可跳过并设置环境变量 AMAZON_USE_HIVE=false。")
     r.p("（3）启动后端（:8085）：设置 JAVA_HOME=D:\\jdk21\\jdk-21.0.11，执行 cd backend-springboot && mvn spring-boot:run（或运行 start-project.ps1）；启动后访问 http://localhost:8085/api/rag/status 验证。")
     r.p("（4）构建前端：cd frontend/vue3-dashboard && npm install && npm run build；后端通过资源映射托管 dist，直接访问 http://localhost:8085 即可（开发模式可 npm run dev 用 5173 端口）。")
-    r.p("（5）依次触发分析任务（也可在“实验任务”页一键点击）：按依赖顺序运行 review_stats、anomaly、duplicate、user_anomaly、louvain、graph_risk、risk、trend、sentiment、kmeans、explainability、rag_build、alert_ingest。")
-    r.p("（6）体检与验证：执行 scripts/smoke-test.sh（16 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 15 个页面。")
+    r.p("（5）依次触发分析任务（也可通过 POST /api/jobs/run?job=xxx 触发）：按依赖顺序运行 review_stats、anomaly、duplicate、user_anomaly、louvain、graph_risk、risk、trend、sentiment、kmeans、explainability、rag_build、alert_ingest。")
+    r.p("（6）体检与验证：执行 scripts/smoke-test.sh（16 项接口冒烟）、python scripts/test_data_integrity.py（13 项数据完整性检查）、python scripts/rag_eval.py build && run --mode rrf（RAG 评测）；浏览器逐页检查 18 个页面。")
     r.p("（7）可选实时链路：先 docker compose up -d kafka kafka-init，再触发 replay 作业，启动 FlinkAlertJob（mvn exec:java 或容器 alert-worker），观察 flink_alert_stats.json，最后运行 alert_ingest 落表 flink_alerts。")
     r.p("（8）可选大模型问答：设置环境变量 LLM_API_KEY / LLM_API_BASE / LLM_MODEL 后重启后端；未配置时自动使用抽取式回答。")
 

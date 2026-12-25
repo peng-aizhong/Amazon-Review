@@ -266,10 +266,10 @@ def write(r):
         "在项目早期迭代中，不同模块对评论的主键处理并不统一：RAG 曾用 Java hashCode 拼接、部分作业用运行内单调序号、"
         "另有脚本使用 SHA1 文本哈希，导致“RAG 引用的证据无法在异常检测结果中查到”“重跑作业后 ID 变化”等问题。"
         "为此，项目将 review_id 统一为一个全局规则（util/ReviewId.scala）："
-        "review_id = SHA-256(user_id + \"||\" + parent_asin + \"||\" + timestamp + \"||\" + title + \"||\" + text)。"
-        "对于四项内容完全相同的重复记录，按数据顺序在哈希值后追加 _2、_3 消歧，保证 494,476 条记录主键全部唯一。"
         "统一实现如代码 2-4 所示。"
     )
+    r.formula(r"\mathrm{review\_id} = \mathrm{SHA256}\left(\mathrm{user\_id} \parallel \mathrm{parent\_asin} \parallel \mathrm{timestamp} \parallel \mathrm{title} \parallel \mathrm{text}\right)")
+    r.p("其中 $\parallel$ 表示字符串拼接，空字段以空串替代；四项内容完全相同的重复记录按数据顺序在哈希值后追加 $\_2$、$\_3$ 消歧，保证 494,476 条记录主键全部唯一。")
     r.code(
         "代码2-4　全局统一 review_id 规则（ReviewId.scala 节选）",
         "object ReviewId {\n"

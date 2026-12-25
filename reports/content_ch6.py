@@ -212,6 +212,9 @@ def write(r):
         "为避免中文虚词在英文索引中永远无法命中却占用词位，过滤逻辑只保留 ASCII 字母/数字词项。"
     )
 
+    r.formula(r"\mathrm{BM25}(q,d)=\sum_{t\in q}\mathrm{IDF}(t)\cdot\frac{f(t,d)(k_1+1)}{f(t,d)+k_1\left(1-b+b\frac{|d|}{\mathrm{avgdl}}\right)}")
+    r.p("其中 $f(t,d)$ 为词项 $t$ 在文档 $d$ 中的词频，$|d|$ 为文档长度，$\mathrm{avgdl}$ 为平均文档长度，Lucene 默认取 $k_1=1.2$、$b=0.75$。")
+
     r.h3("6.4.2　HNSW 向量检索与过滤下推")
     r.p(
         "向量路把 384 维查询向量传入 KnnFloatVectorQuery（HNSW，余弦相似度），返回分数最高的 k = max(topK×8, 40) 条结果。"
@@ -223,8 +226,11 @@ def write(r):
 
     r.h3("6.4.3　RRF 融合")
     r.p(
-        "两路检索的结果通过倒数排名融合（Reciprocal Rank Fusion，RRF）合并：对文档 d，score(d) = Σ_{r∈{BM25,KNN}} 1/(k + rank_r(d))，"
-        "其中 k=60（经验取值），rank 从 0 开始。RRF 只使用排名而不使用原始分数，避免 BM25 分数与向量相似度量纲不一致的问题。"
+        "两路检索的结果通过倒数排名融合（Reciprocal Rank Fusion，RRF）合并："
+    )
+    r.formula(r"R_{\mathrm{RRF}}(d)=\sum_{r\in\{\mathrm{BM25},\mathrm{KNN}\}}\frac{1}{k+\mathrm{rank}_r(d)}")
+    r.p(
+        "其中 $k=60$（经验取值），$\mathrm{rank}_r(d)$ 从 0 开始。RRF 只使用排名而不使用原始分数，避免 BM25 分数与向量相似度量纲不一致的问题。"
         "系统支持四种检索模式：bm25（仅关键词）、vec（仅向量）、rrf（BM25 + 向量，默认）、rrf_rerank（在 RRF 候选池上再用交叉编码器重排）。"
         "此外，当带 ASIN 过滤且关键词检索为空时，系统提供“ASIN 精确回退”：直接返回该商品的评论（按有用票/评分排序），"
         "保证不会因为关键词不命中而丢失商品证据。检索模式与参数如表 6-7 所示。"

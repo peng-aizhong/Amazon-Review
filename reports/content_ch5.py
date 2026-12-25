@@ -25,6 +25,8 @@ def write(r):
         "Macro-F1 对少数类（负面评论）的精确率与召回率更敏感；AUC 与阈值无关，用于比较模型排序能力；PR-AUC 更关注正类查准查全的平衡。"
     )
 
+    r.formula(r"\mathrm{Accuracy} = \frac{TP + TN}{TP + TN + FP + FN},\quad F_1 = \frac{2PR}{P + R},\quad \mathrm{Macro\text{-}F1} = \frac{1}{2}\left(F_1^{\mathrm{neg}} + F_1^{\mathrm{pos}}\right)")
+    r.p("其中 $P$ 为精确率、$R$ 为召回率，$F_1^{\mathrm{neg}}$ 与 $F_1^{\mathrm{pos}}$ 分别为负面与正面类别的 $F_1$ 值。")
     r.h3("5.1.2　特征工程与数据集划分")
     r.p(
         "输入特征分为文本 TF-IDF、词典/结构特征（7 维）与类别权重三类，见表 5-1。文本特征由 title+text 拼接并小写化后，"
@@ -40,7 +42,7 @@ def write(r):
         [
             ["文本 TF-IDF", "稀疏数值（词表 16,384）", "title+text 小写 → Tokenizer → StopWordsRemover → CountVectorizer（minDF=3）→ IDF", "评论用词的情感信号"],
             ["词典/结构特征", "7 维数值", "标题/开头/结论/正文四段词典得分 + Pros/Cons 计数 + 词典命中总数", "评论写作结构与先验情感强度"],
-            ["类别权重", "1 维数值", "class_weight = N/(2·N_c)，按训练集逆频率计算", "缓解正负类不平衡，提高少数类（差评）的代价权重"],
+            ["类别权重", "1 维数值", r"$w_c = \frac{N}{2N_c}$，按训练集逆频率计算", "缓解正负类不平衡，提高少数类（差评）的代价权重"],
         ],
         font_size=8.5,
         col_align=["l", "l", "l", "l"],
@@ -176,6 +178,9 @@ def write(r):
         font_size=8.5,
         col_align=["c", "l", "l", "l"],
     )
+
+    r.formula(r"s(i) = \frac{b(i) - a(i)}{\max(a(i),\, b(i))}")
+    r.p("其中 $a(i)$ 为样本 $i$ 到同簇其他样本的平均距离，$b(i)$ 为到最近异簇样本的平均距离，整体轮廓系数取全部样本 $s(i)$ 的均值。")
 
     r.h3("5.2.2　K 值选择与随机种子稳定性")
     r.p(

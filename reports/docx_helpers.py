@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""报告排版辅助：封面 / 标题样式 / 表格 / 图占位 / 代码块 / 目录域 / 页脚页码"""
+"""报告排版辅助：封面 / 标题样式 / 表格 / 图占位 / 代码块 / 公式 / 目录域 / 页脚页码"""
+import re
 from docx import Document
 from docx.shared import Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
@@ -208,8 +209,23 @@ class Report:
         elif align == "right":
             para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         para.paragraph_format.space_after = Pt(space_after)
-        run = para.add_run(text)
-        _set_run_font(run, "宋体", size, bold)
+        # 行内 LaTeX 公式 $...$ 使用 Cambria Math 字体，其余正文用宋体
+        for part in re.split(r"(\$[^$]+\$)", text):
+            if not part:
+                continue
+            is_math = part.startswith("$") and part.endswith("$") and len(part) > 2
+            run = para.add_run(part[1:-1] if is_math else part)
+            _set_run_font(run, "Cambria Math" if is_math else "宋体", size, bold)
+        return para
+
+    def formula(self, latex, size=11):
+        """独立显示公式：居中排版标准 LaTeX 表达式（不含 $$ 定界符）。"""
+        para = self.doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        para.paragraph_format.space_before = Pt(4)
+        para.paragraph_format.space_after = Pt(6)
+        run = para.add_run("$$" + latex + "$$")
+        _set_run_font(run, "Cambria Math", size, False)
         return para
 
     def h1(self, text):

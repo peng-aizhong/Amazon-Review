@@ -168,19 +168,24 @@ def write(r):
         "为了定位弱标签带来的系统性误差，项目在测试集上统计“模型预测情感与星级相反”的样本：共 4,886 条，占 67,420 条的 7.25%。"
         "其中“正星级被判为负面”3,153 条（如 5 星评论写了大量吐槽或反讽），‘负星级被判为正面’1,733 条（如 1 星评论只有一句简短抱怨或标题与正文矛盾）。"
         "这些样本并不意味着模型错误——更可能是弱标签本身的噪声（评分不能完全代表文本情感）。"
-        "系统将其中置信度最高的 200 条写入 sentiment_mismatch_examples 表，供人工复核；表 5-6 给出部分示例。"
-        "业务展示时，该表用于提示“评分与文本不一致的线索”，不作为虚假评论的证据。"
+        "系统将其中置信度最高的 200 条写入 sentiment_mismatch_examples 表，供人工复核；表 5-7 给出部分示例。"
+        "对这 200 条案例，另用 5.1.5 节导出的 DistilBERT 微调 int8 模型逐条推理，BERT 与 TF-IDF 预测一致 120 条（60.00%），"
+        "分歧集中在含否定词、转折句或标题与正文语义冲突的样本：如 1 星评论“This is NOT a shielded adapter”，"
+        "TF-IDF 给出正面 0.5000，BERT 判为负面（正类概率 0.3074）；5 星评论“need this to make iPad useable”，"
+        "TF-IDF 判为负面 0.1519，BERT 判为正面（0.5913）。上下文语义表示对否定与转折的刻画优于词袋特征，"
+        "但两种模型在该批样本上的分歧也说明弱标签噪声仍占主导。业务展示时，该表用于提示“评分与文本不一致的线索”，"
+        "不作为虚假评论的证据。"
     )
     r.table(
-        "表5-7　文本—评分不一致样本示例（节选）",
-        ["星级", "实际/预测情感", "预测正类概率", "标题", "正文预览（截断）"],
+        "表5-7　文本—评分不一致样本示例（含 BERT 对照，节选）",
+        ["星级", "实际 / TF-IDF 预测", "TF-IDF 正类概率", "BERT 预测 / 正类概率", "标题", "正文预览（截断）"],
         [
-            ["1.0", "负面 / 正面", "0.5000", "This is NOT a shielded adapter", "This is NOT a shielded adapter, it is a standard 8x8 RJ45 to…"],
-            ["5.0", "正面 / 负面", "0.1519", "need this to make iPad useable", "I was having trouble using the iPad -- too heavy and awkward…"],
-            ["2.0", "负面 / 正面", "0.5000", "Two Stars", "It had a virus when I got it and I had to have a family fix…"],
+            ["1.0", "负面 / 正面", "0.5000", "负面 / 0.3074", "This is NOT a shielded adapter", "This is NOT a shielded adapter, it is a standard 8x8 RJ45 to…"],
+            ["5.0", "正面 / 负面", "0.1519", "正面 / 0.5913", "need this to make iPad useable", "I was having trouble using the iPad -- too heavy and awkward…"],
+            ["2.0", "负面 / 正面", "0.5000", "负面 / 0.4277", "Two Stars", "It had a virus when I got it and I had to have a family fix…"],
         ],
-        font_size=8,
-        col_align=["c", "c", "c", "l", "l"],
+        font_size=7.5,
+        col_align=["c", "c", "c", "c", "l", "l"],
     )
     r.p(
         "此外，从测试集预测结果看，模型对“短评论”和“反讽/否定句”更易出错：如 “This is NOT a shielded adapter” 这种带 NOT 的短句，"

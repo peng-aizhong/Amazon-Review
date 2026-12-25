@@ -155,8 +155,8 @@ def write(r):
         "平均置信度及验证集选定模型；中部为测试集模型对比柱状图与指标表，列出 LR 与 NB 的 Accuracy、Macro-F1、负面 Recall、"
         "PR-AUC、ROC-AUC 与混淆矩阵四格；其下为预训练语言模型微调卡片，展示 DistilBERT 在 2,000 条训练 / 1,000 条测试子集上的 "
         "Accuracy 0.9020、Macro-F1 0.8621、ROC-AUC 0.9645、混淆矩阵与模型训练耗时 1,104.1 s，并标注该子集实验与全量 TF-IDF 基线的样本规模差异；"
-        "底部为文本预测与星级弱标签不一致的高置信度案例表，支持展开查看评论全文与词典结构分。"
-        "数据来自 /api/data/sentiment/metrics、/sentiment/bert、/sentiment/summary 与 /sentiment/mismatches，对应 5.1 节。"
+        "底部为文本预测与星级弱标签不一致的高置信度案例表，并排列出 TF-IDF 与 DistilBERT 两类模型的预测情感与正类概率，支持展开查看评论全文与词典结构分。"
+        "数据来自 /api/data/sentiment/metrics、/sentiment/bert、/sentiment/summary 与 /sentiment/mismatches，其中 BERT 预测来自导出的 int8 ONNX 模型对案例的逐条推理，对应 5.1 节。"
     )
     r.figure("7-3", "评论情感分类页面效果图", "展示 LR/NB 模型对比图与指标表、DistilBERT 微调指标卡与柱状图、文本—评分不一致案例表。")
 

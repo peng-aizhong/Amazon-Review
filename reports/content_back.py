@@ -68,6 +68,7 @@ def write(r):
             ["30", "backend-springboot/.../streaming/LiveStreamProducer.scala", "Wikimedia SSE 真实外部实时流生产者与速率统计（HN 备选）", "2.5", "150"],
             ["31", "backend-springboot/.../controller/StreamIngestController.scala", "真实外部实时流启停与状态查询接口", "2.5、7.1", "112"],
             ["32", "python-algorithms/bert-finetune/train_sentiment.py", "DistilBERT 情感微调、ONNX 导出与指标评估", "5.1.5", "279"],
+            ["33", "python-algorithms/bert-finetune/predict_mismatches.py", "不一致案例的 BERT 逐条推理与对照输出", "5.1.6", "55"],
         ],
         font_size=7.5,
         col_align=["c", "l", "l", "c", "c"],

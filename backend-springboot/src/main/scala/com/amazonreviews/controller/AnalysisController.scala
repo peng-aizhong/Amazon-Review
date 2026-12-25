@@ -673,18 +673,43 @@ class AnalysisController(hive: HiveService) {
       |FROM sentiment_predictions GROUP BY model_name""".stripMargin))
 
   @GetMapping(Array("/sentiment/mismatches"))
-  def sentimentMismatches(): String = ok(q(
-    """SELECT m.parent_asin, COALESCE(p.title, m.parent_asin) product_title,
-      |  m.user_id,
-      |  m.rating, m.actual_sentiment, m.predicted_sentiment,
-      |  m.positive_probability, m.confidence,
-      |  COALESCE(m.review_focus, 'single_product') review_focus,
-      |  m.lexicon_total,
-      |  m.review_date,
-      |  m.title review_title, m.text_preview, m.model_name
-      |FROM sentiment_mismatch_examples m
-      |LEFT JOIN products p ON m.parent_asin=p.parent_asin
-      |ORDER BY CAST(m.confidence AS DOUBLE) DESC LIMIT 30""".stripMargin))
+  def sentimentMismatches(): String = {
+    val rows = q(
+      """SELECT m.parent_asin, COALESCE(p.title, m.parent_asin) product_title,
+        |  m.user_id,
+        |  m.rating, m.actual_sentiment, m.predicted_sentiment,
+        |  m.positive_probability, m.confidence,
+        |  COALESCE(m.review_focus, 'single_product') review_focus,
+        |  m.lexicon_total,
+        |  m.review_date,
+        |  m.title review_title, m.text_preview, m.model_name
+        |FROM sentiment_mismatch_examples m
+        |LEFT JOIN products p ON m.parent_asin=p.parent_asin
+        |ORDER BY CAST(m.confidence AS DOUBLE) DESC LIMIT 30""".stripMargin)
+    val predPath = sys.props.get("bert.mismatch.path")
+      .orElse(sys.env.get("AMAZON_BERT_MISMATCH"))
+      .getOrElse("D:\\AmazonReviews\\models\\bert-sentiment-finetuned\\mismatch_bert_predictions.json")
+    val mapper = new com.fasterxml.jackson.databind.ObjectMapper()
+    val bertByName = try {
+      val n = mapper.readTree(new java.io.File(predPath))
+      (0 until n.size()).map { i =>
+        val o = n.get(i)
+        val key = Seq(o.path("user_id").asText(""), o.path("parent_asin").asText(""),
+          o.path("title").asText("")).mkString("|")
+        key -> (o.path("bert_positive_probability").asText(""),
+          o.path("bert_predicted_sentiment").asText(""))
+      }.toMap
+    } catch { case _: Exception => Map.empty[String, (String, String)] }
+    val merged = rows.map { r =>
+      val key = Seq(r.getOrElse("user_id", ""), r.getOrElse("parent_asin", ""),
+        r.getOrElse("review_title", "")).mkString("|")
+      bertByName.get(key) match {
+        case Some((p, s)) => r + ("bert_positive_probability" -> p, "bert_predicted_sentiment" -> s)
+        case None => r + ("bert_positive_probability" -> "", "bert_predicted_sentiment" -> "")
+      }
+    }
+    ok(merged)
+  }
 
   /** 单条评论全文（前端展开查看） */
   @GetMapping(Array("/sentiment/review-text"))

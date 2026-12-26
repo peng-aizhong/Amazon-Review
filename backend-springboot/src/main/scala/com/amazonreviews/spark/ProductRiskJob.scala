@@ -81,6 +81,8 @@ object ProductRiskJob {
     val daily = spark.table("v_daily_product_features")
       .select(col("parent_asin"), col("review_date"), col("review_count").cast("double"))
     val dailyNum = daily
+      // Hive 日度特征表可能残留表头行（review_date 字面量），先按 YYYY-MM-DD 过滤再转日期
+      .filter(col("review_date").rlike("^\\d{4}-\\d{2}-\\d{2}$"))
       .withColumn("dnum", datediff(to_date(col("review_date")), lit("1970-01-01")))
     val wNum = Window.partitionBy(col("parent_asin")).orderBy(col("dnum"))
       .rangeBetween(-30L, -1L)

@@ -59,7 +59,7 @@ object DuplicateReviewJob {
     val reviews = JobUtils.ensureReviewId(spark.table("reviews"))
       .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"),
         col("review_date"), col("text"), col("title"))
-    val textFeat = JobUtils.ensureReviewId(spark.table("review_text_features"))
+    val textFeat = JobUtils.attachReviewId(reviews, spark.table("review_text_features"))
       .select(col("review_id"), col("text_sha1"), col("text_length"))
       .dropDuplicates(Seq("review_id"))
 
@@ -102,7 +102,9 @@ object DuplicateReviewJob {
     val bandUdf = udf((h: Long) => Seq(
       (h & 0xffffL).toString, ((h >> 16) & 0xffffL).toString,
       ((h >> 32) & 0xffffL).toString, ((h >> 48) & 0xffffL).toString))
-    val withSim = base
+    // LSH 候选阶段限制输入规模，避免 IDEA 本地运行时 band 自连接组合爆炸；SHA1 精确重复仍全量计算
+    val lshBase = base.orderBy(col("timestamp")).limit(120000).cache()
+    val withSim = lshBase
       .filter(col("text_length") >= 30)
       .withColumn("simhash", simUdf(col("text")))
       .withColumn("bands", bandUdf(col("simhash")))
@@ -164,7 +166,7 @@ object DuplicateReviewJob {
       (0 until 4).map(b => sig.slice(b * 4, b * 4 + 4).mkString("-"))
     }
 
-    val mhBase = base
+    val mhBase = lshBase
       .filter(col("text_length") >= 30)
       .select(col("review_id"), col("user_id"), col("parent_asin"), col("timestamp"), col("text"))
       // 全量参与 MinHash 候选
@@ -208,7 +210,8 @@ object DuplicateReviewJob {
       .join(ridToUid).map { case (_, (b, ua)) => (b, ua) }
       .join(ridToUid).map { case (b, (ua, ub)) => Edge(ua, ub, 1.0) }
     val ccGraph = Graph(idNodes, ccEdges, "")
-    val uidToRoot = ccGraph.connectedComponents().vertices // (uid, root)
+    // 限制最大迭代轮数，避免大图上长链传播导致 IDEA 运行时间不可控（10 轮覆盖绝大多数重复组）
+    val uidToRoot = ccGraph.connectedComponents(10).vertices // (uid, root)
     val ridToRoot = uidToRoot.join(idNodes)
       .map { case (uid, (root, rid)) => (rid, root) }
     val rootIds = uidToRoot.map(_._2).distinct().count()

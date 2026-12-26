@@ -71,4 +71,16 @@ object JobUtils {
       df.withColumn("review_id", fallback)
     }
   }
+
+  /**
+   * 将无 title/text/review_id 的文本特征表按 (user_id, parent_asin, timestamp) 关联 reviews，
+   * 继承 reviews 中统一的 review_id，保证与异常/重复/风险等作业处于同一 ID 空间。
+   */
+  def attachReviewId(reviews: DataFrame, textFeat: DataFrame): DataFrame = {
+    import org.apache.spark.sql.functions._
+    val keyCols = Seq("user_id", "parent_asin", "timestamp")
+    val idRef = reviews.select((Seq("review_id") ++ keyCols).map(col): _*)
+      .dropDuplicates(keyCols ++ Seq("review_id"))
+    textFeat.join(idRef, keyCols, "inner")
+  }
 }

@@ -55,7 +55,16 @@ object LocalCatalog {
       sourceView: String,
       expressions: String*
   ): Unit = {
-    spark.table(sourceView).select(expressions.map(expr): _*)
+    var src = spark.table(sourceView)
+    // 过滤 CSV 外部表可能混入的表头脏行（parent_asin='parent_asin' / user_id='\ufeffuser_id'）
+    name match {
+      case "v_product_features" | "v_daily_product_features" =>
+        src = src.filter(org.apache.spark.sql.functions.length(org.apache.spark.sql.functions.col("parent_asin")) === 10)
+      case "v_user_features" =>
+        src = src.filter(!org.apache.spark.sql.functions.col("user_id").isin("\ufeffuser_id", "user_id"))
+      case _ =>
+    }
+    src.select(expressions.map(expr): _*)
       .createOrReplaceTempView(name)
   }
 
@@ -135,7 +144,11 @@ object LocalCatalog {
       "cast(high_rating_ratio as double) as high_rating_ratio"
     )
 
-    // 服务重启后恢复已经跑过的分析结果。
+    registerAnalysisTables(spark, analysisDir)
+  }
+
+  /** 恢复 data/analysis 下已产出的结果表为临时视图，使 IDEA 单独运行下游作业时可见上游表。 */
+  def registerAnalysisTables(spark: SparkSession, analysisDir: Path): Unit = {
     AnalysisTables.foreach { table =>
       val path = analysisDir.resolve(table)
       if (Files.exists(path)) {

@@ -128,11 +128,9 @@ object AnomalyDetectionJob {
       .dropDuplicates(Seq("user_id", "parent_asin", "timestamp"))
     // 统一 review_id（采集阶段有则用，无则确定性生成），后续输出与关联均以此为准
     val reviews = JobUtils.ensureReviewId(reviewsRaw)
-    val textFeat = JobUtils.ensureReviewId(textFeatRaw)
-    val joinKeys =
-      if (reviews.columns.contains("review_id") && textFeat.columns.contains("review_id"))
-        Seq("review_id")
-      else Seq("user_id", "parent_asin", "timestamp")
+    // 文本特征表无 title/text/review_id 列，按三键继承 reviews 的统一 review_id
+    val textFeat = JobUtils.attachReviewId(reviews, textFeatRaw)
+    val joinKeys = Seq("review_id")
     val userFeat = spark.table("v_user_features").select(
       col("user_id"), col("review_count").as("user_review_count"))
       .dropDuplicates(Seq("user_id"))

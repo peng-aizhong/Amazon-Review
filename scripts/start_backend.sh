@@ -14,8 +14,8 @@ export RAG_MODEL_DIR='D:\AmazonReviews\models\bge-small-en-v1.5'
 export KAFKA_BOOTSTRAP_SERVERS='localhost:9092'
 # 可选：配置外部大模型（OpenAI 兼容接口），启用智能体 Agent 的大模型工具调用模式
 # export LLM_API_KEY='sk-xxx'
-# export LLM_API_BASE='https://api.deepseek.com/v1'
-# export LLM_MODEL='deepseek-chat'
+# export LLM_API_BASE='https://api.xiaomimimo.com/v1'
+# export LLM_MODEL='mimo-v2.6-flash'
 exec "/e/Program Files/Java/jdk-21.0.11/bin/java.exe" -Xms512m -Xmx8g \
   --add-opens=java.base/java.lang=ALL-UNNAMED \
   --add-opens=java.base/java.lang.invoke=ALL-UNNAMED \

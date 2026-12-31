@@ -21,6 +21,7 @@
     </div>
 
     <div class="panel" v-if="messages.length">
+      <div class="dim small" v-if="restored" style="margin-bottom: 6px">已恢复上次对话</div>
       <div v-for="(m, i) in messages" :key="i" class="turn">
         <div class="user-line"><span class="tag low">你</span><span class="user-text">{{ m.question }}</span></div>
         <div class="assistant-card">
@@ -54,7 +55,8 @@ const loading = ref(false)
 const error = ref('')
 const status = ref(null)
 const messages = ref([])
-const sessionId = 'agent-' + Math.random().toString(36).slice(2, 10)
+const restored = ref(false)
+let sessionId = 'agent-' + Math.random().toString(36).slice(2, 10)
 
 const examples = [
   '数据总览',
@@ -87,7 +89,18 @@ async function ask(preset) {
   loading.value = true
   error.value = ''
   try {
-    const r = await api.agentChat({ message: q, session_id: sessionId })
+    let r
+    try {
+      r = await api.agentChat({ message: q, session_id: sessionId })
+    } catch (e) {
+      // 后端重启/短暂断连时自动重试一次，避免直接显示英文 Network Error
+      if (!e.response && /network error/i.test(e.message || '')) {
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        r = await api.agentChat({ message: q, session_id: sessionId })
+      } else {
+        throw e
+      }
+    }
     messages.value.push({
       question: q,
       answer: r.answer,
@@ -95,9 +108,11 @@ async function ask(preset) {
       elapsed_ms: r.elapsed_ms,
       steps: r.steps || []
     })
+    restored.value = false
     input.value = ''
   } catch (e) {
-    error.value = e.message || String(e)
+    const msg = e.message || String(e)
+    error.value = /network error/i.test(msg) ? '连接后端失败，请确认后端服务正在运行后重试' : msg
   } finally {
     loading.value = false
   }
@@ -107,10 +122,20 @@ async function clear() {
   try { await api.agentClear({ session_id: sessionId }) } catch (e) { /* 忽略 */ }
   messages.value = []
   error.value = ''
+  restored.value = false
 }
 
 onMounted(async () => {
   try { status.value = await api.agentStatus() } catch (e) { /* 状态非关键 */ }
+  // 恢复上次对话记录；同一会话 id 继续有效，后端也会恢复上下文
+  try {
+    const h = await api.agentHistory()
+    if (h && Array.isArray(h.messages) && h.messages.length) {
+      messages.value = h.messages
+      if (h.session_id) sessionId = h.session_id
+      restored.value = true
+    }
+  } catch (e) { /* 首次使用没有历史记录 */ }
 })
 </script>
 

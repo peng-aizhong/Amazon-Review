@@ -1,5 +1,6 @@
 package com.amazonreviews.controller
 
+import com.amazonreviews.config.AiHistoryStore
 import com.amazonreviews.entity.ApiResponse
 import com.amazonreviews.rag.{RagCorpusBuilder, RagService}
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -29,12 +30,18 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
       val contextAsin = node.path("context_asin").asText("")
       val retrievalMode = node.path("retrieval_mode").asText("rrf")
       val result = service.ask(question, topK, sessionId, contextAsin, retrievalMode)
-      ApiResponse.ok(mapper.writeValueAsString(result))
+      val out = mapper.writeValueAsString(result)
+      AiHistoryStore.save("rag_last.json", out)
+      ApiResponse.ok(out)
     } catch {
       case e: Throwable =>
         ApiResponse.err(400, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))
     }
   }
+
+  /** 上一次 RAG 问答结果（页面下次打开直接恢复显示） */
+  @GetMapping(Array("/last"))
+  def last(): String = ApiResponse.ok(AiHistoryStore.load("rag_last.json").getOrElse("null"))
 
   /** 商品名模糊搜索（用户记不住 ASIN 时点选用） */
   @GetMapping(Array("/products/search"))
@@ -44,7 +51,24 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
     ApiResponse.ok(ApiResponse.arr(items.map { m =>
       Map(
         "parent_asin" -> m.getOrElse("parent_asin", ""),
-        "product_title" -> m.getOrElse("product_title", "")
+        "product_title" -> m.getOrElse("product_title", ""),
+        "review_count" -> m.getOrElse("review_count", "0"),
+        "avg_rating" -> m.getOrElse("avg_rating", "")
+      )
+    }))
+  }
+
+  /** 证据充足商品快捷入口（评论数较多的热门商品 + 耳机/音频类商品） */
+  @GetMapping(Array("/products/featured"))
+  def featuredProducts(@RequestParam(name = "limit", defaultValue = "8") limit: Int): String = {
+    val n = Math.min(10, Math.max(4, limit))
+    ApiResponse.ok(ApiResponse.arr(service.featuredProducts(n).map { m =>
+      Map(
+        "parent_asin" -> m.getOrElse("parent_asin", ""),
+        "product_title" -> m.getOrElse("product_title", ""),
+        "review_count" -> m.getOrElse("review_count", "0"),
+        "avg_rating" -> m.getOrElse("avg_rating", ""),
+        "group" -> m.getOrElse("group", "")
       )
     }))
   }
@@ -63,7 +87,7 @@ class RagController(spark: SparkSession, hive: com.amazonreviews.service.HiveSer
       ("embedding_dim", embed.dimension.toString),
       ("embedding_is_onnx", com.amazonreviews.rag.EmbeddingService.isOnnx.toString),
       ("review_vector_coverage", coverage),
-      ("llm_configured", (sys.env.getOrElse("LLM_API_KEY", "").nonEmpty).toString),
+      ("llm_configured", com.amazonreviews.config.LlmConfig.configured.toString),
       ("index_dir", ApiResponse.str(RagCorpusBuilder.IndexRoot.toString))
     ))
   }

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
+import com.amazonreviews.config.LlmConfig
 import com.amazonreviews.rag.RagService
 import com.amazonreviews.service.HiveService
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
@@ -30,12 +31,11 @@ class AgentService(hive: HiveService) {
     .connectTimeout(Duration.ofSeconds(15))
     .build()
 
-  private val apiKey = sys.env.getOrElse("LLM_API_KEY", "").trim
-  private val apiBase = sys.env.getOrElse("LLM_API_BASE", "https://api.deepseek.com/v1").replaceAll("/+$", "")
-  private val model = sys.env.getOrElse("LLM_MODEL", "deepseek-chat").trim
-  private val apiUrl = sys.env.getOrElse("LLM_API_URL", s"$apiBase/chat/completions")
-  private val timeoutSeconds =
-    sys.env.get("LLM_TIMEOUT_SECONDS").flatMap(v => scala.util.Try(v.toInt).toOption).getOrElse(60)
+  private val apiKey = LlmConfig.apiKey
+  private val apiBase = LlmConfig.apiBase
+  private val model = LlmConfig.model
+  private val apiUrl = LlmConfig.apiUrl
+  private val timeoutSeconds = LlmConfig.timeoutSeconds
 
   def llmConfigured: Boolean = apiKey.nonEmpty
 
@@ -1012,6 +1012,13 @@ class AgentService(hive: HiveService) {
       buf += ((user, assistant))
       while (buf.size > 6) buf.remove(0)
     }
+
+  /** 后端重启后，用已保存的对话恢复该会话的上下文（putIfAbsent，已有内存不覆盖） */
+  def seedHistory(sessionId: String, turns: Seq[(String, String)]): Unit = {
+    if (sessionId != null && sessionId.nonEmpty && turns.nonEmpty) synchronized {
+      history.putIfAbsent(sessionId, ArrayBuffer(turns: _*))
+    }
+  }
 
   def clearSession(sessionId: String): Unit = {
     if (sessionId != null && sessionId.nonEmpty) history.remove(sessionId)

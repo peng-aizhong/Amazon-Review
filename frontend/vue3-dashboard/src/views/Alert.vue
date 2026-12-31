@@ -38,9 +38,12 @@
         <div><span>最近事件时间</span><b>{{ lastEventTime }}</b></div>
       </div>
       <div class="btn-row">
-        <button class="btn-primary" :disabled="live.running" @click="toggleLive(true)">启动实时流</button>
+        <button class="btn-primary" :disabled="live.running || liveStarting" @click="toggleLive(true)">启动实时流</button>
         <button :disabled="!live.running" @click="toggleLive(false)">停止实时流</button>
         <span class="demo-tip" v-if="live.last_error">最近异常：{{ live.last_error }}</span>
+      </div>
+      <div class="live-msg" v-if="msg || warmup">
+        {{ warmup ? '实时流已启动，Flink 正在初始化（约 20～30 秒后开始产出告警），期间实时流速率与条目数会先增长……' : msg }}
       </div>
     </div>
 
@@ -112,7 +115,10 @@
         </tr></thead>
         <tbody>
           <tr v-for="(a, i) in filteredAlerts" :key="i">
-            <td><router-link class="pname" style="color:inherit;text-decoration:none" :title="a.product_title" :to="{ path: '/product', query: { asin: a.parent_asin } }">{{ a.product_title || a.parent_asin }}</router-link></td>
+            <td>
+              <router-link v-if="!String(a.parent_asin || '').match(/^(WM_|HN_)/)" class="pname" style="color:inherit;text-decoration:none" :title="a.product_title" :to="{ path: '/product', query: { asin: a.parent_asin } }">{{ a.product_title || a.parent_asin }}</router-link>
+              <span v-else class="pname" :title="a.product_title">{{ a.product_title || a.parent_asin }}</span>
+            </td>
             <td><span class="type-tag">{{ alertTypeText(a.alert_type) }}</span></td>
             <td><span class="lv-tag" :class="'lv-' + a.alert_level">{{ alertLvText(a.alert_level) }}</span></td>
             <td>{{ a.review_count }}</td>
@@ -140,6 +146,8 @@ const throughputHistory = ref([])
 const filterType = ref('')
 const filterLevel = ref('')
 const msg = ref('')
+const warmup = ref(false)
+const liveStarting = ref(false)
 const typeRef = ref(null)
 const levelRef = ref(null)
 const trendRef = ref(null)
@@ -258,6 +266,9 @@ async function load() {
     stats.value = st || stats.value
     flinkStats.value = fs || {}
     if (ls && ls.live) live.value = ls.live
+    if (warmup.value && (Number(stats.value.total || 0) > 0 || Number(flinkStats.value.events_processed || 0) > 0)) {
+      warmup.value = false
+    }
     lastRefresh.value = new Date().toLocaleTimeString()
     const v = Number(flinkStats.value.throughput_events_per_sec || 0)
     throughputHistory.value = [...throughputHistory.value, { time: lastRefresh.value, v }].slice(-40)
@@ -278,7 +289,8 @@ async function runReplay() {
 }
 
 async function toggleLive(on) {
-  msg.value = on ? '启动实时流中…（自动拉起 Kafka/Flink，累计从 0 开始）' : '停止实时流…'
+  msg.value = on ? '正在启动实时流并自动拉起 Kafka / Flink…' : '正在停止实时流…'
+  if (on) liveStarting.value = true
   try {
     if (on) {
       // 启动前前端立即归零，后端同步确保 Kafka 就绪、清空 JSONL 并自动拉起 FlinkAlertJob
@@ -292,9 +304,21 @@ async function toggleLive(on) {
     }
     const r = on ? await api.liveStart() : await api.liveStop()
     if (r && r.live) live.value = r.live
-    msg.value = on ? '已启动真实外部实时流（累计从 0 开始）' : '已停止'
-    await load()
-  } catch (e) { msg.value = e.message }
+    if (on) {
+      warmup.value = true
+      msg.value = ''
+      await load()
+    } else {
+      warmup.value = false
+      msg.value = '已停止实时流'
+      await load()
+    }
+  } catch (e) {
+    warmup.value = false
+    msg.value = e.message || String(e)
+  } finally {
+    liveStarting.value = false
+  }
 }
 
 onMounted(() => {
@@ -336,6 +360,7 @@ onBeforeUnmount(() => { if (timer.value) clearInterval(timer.value) })
 .panel h3 { margin: 0; font-size: 13.5px; }
 .live-badge { font-size: 10.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; color: #64748b; }
 .live-badge.on { background: #d1fae5; color: #047857; }
+.live-msg { margin-top: 8px; padding: 7px 10px; border-radius: 8px; background: #eef4ff; color: #2b4bb5; font-size: 12px; border: 1px solid #dbe7ff; }
 .mini-badge { font-size: 10.5px; color: var(--text-3); background: var(--bg-soft); padding: 3px 9px; border-radius: 999px; }
 .panel-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.65; margin: 0 0 10px; }
 .panel-desc code { font-family: var(--mono); color: var(--brand); background: #eef0ff; padding: 1px 5px; border-radius: 4px; }

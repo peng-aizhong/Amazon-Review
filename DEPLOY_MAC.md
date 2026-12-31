@@ -137,11 +137,11 @@ docker compose up -d --force-recreate backend
 curl http://localhost:8085/api/ai/status
 ```
 
-默认配置面向 DeepSeek：
+默认配置面向小米 MiMo（OpenAI 兼容协议）：
 
 ```text
-LLM_API_BASE=https://api.deepseek.com/v1
-LLM_MODEL=deepseek-chat
+LLM_API_BASE=https://api.xiaomimimo.com/v1
+LLM_MODEL=mimo-v2.6-flash
 ```
 
 也可以切换成其他 OpenAI-compatible 服务，只需修改 base URL 与模型名。

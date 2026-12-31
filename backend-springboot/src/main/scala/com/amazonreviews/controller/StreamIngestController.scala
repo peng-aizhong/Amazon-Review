@@ -19,20 +19,32 @@ class StreamIngestController {
 
   @PostMapping(Array("/live/start"))
   def startLive(): String = {
-    if (!LiveStreamStatus.running) {
-      // 一键联动：确保 Kafka/Zookeeper 就绪 → 从 0 刷新累计告警 → 自动拉起 Flink 消费作业
-      FlinkJobSupervisor.ensureKafka()
-      FlinkJobSupervisor.resetData()
-      FlinkJobSupervisor.startFlink()
+    try {
+      if (!LiveStreamStatus.running) {
+        // 一键联动：确保 Kafka/Zookeeper 就绪 → 从 0 刷新累计告警 → 自动拉起 Flink 消费作业
+        FlinkJobSupervisor.ensureKafka()
+        FlinkJobSupervisor.resetData()
+        FlinkJobSupervisor.startFlink()
+      }
+      ApiResponse.ok(ApiResponse.obj(("live", LiveStreamProducer.start())))
+    } catch {
+      case e: Throwable =>
+        val msg = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
+        ApiResponse.err(500, s"启动实时流失败：$msg")
     }
-    ApiResponse.ok(ApiResponse.obj(("live", LiveStreamProducer.start())))
   }
 
   @PostMapping(Array("/live/stop"))
   def stopLive(): String = {
-    val state = LiveStreamProducer.stop()
-    FlinkJobSupervisor.stopFlink()
-    ApiResponse.ok(ApiResponse.obj(("live", state)))
+    try {
+      val state = LiveStreamProducer.stop()
+      FlinkJobSupervisor.stopFlink()
+      ApiResponse.ok(ApiResponse.obj(("live", state)))
+    } catch {
+      case e: Throwable =>
+        val msg = Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
+        ApiResponse.err(500, s"停止实时流失败：$msg")
+    }
   }
 
   @GetMapping(Array("/live/status"))

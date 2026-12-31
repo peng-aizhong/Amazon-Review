@@ -7,6 +7,7 @@ import java.time.{Duration, Instant}
 import java.util.concurrent.TimeUnit
 
 import com.amazonreviews.service.ProductRagService.ExplainResult
+import com.amazonreviews.config.LlmConfig
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
 import org.springframework.stereotype.Service
@@ -26,15 +27,11 @@ import scala.jdk.CollectionConverters._
 class ProductRagService(hive: HiveService) {
 
   private val mapper = new ObjectMapper()
-  private val apiKey = sys.env.getOrElse("LLM_API_KEY", "").trim
-  private val apiBase = sys.env
-    .getOrElse("LLM_API_BASE", "https://api.deepseek.com/v1")
-    .replaceAll("/+$", "")
-  private val model = sys.env.getOrElse("LLM_MODEL", "deepseek-chat").trim
-  private val apiUrl = sys.env.getOrElse("LLM_API_URL", s"$apiBase/chat/completions")
-  private val timeoutSeconds =
-    sys.env.get("LLM_TIMEOUT_SECONDS").flatMap(v => scala.util.Try(v.toInt).toOption)
-      .getOrElse(60)
+  private val apiKey = LlmConfig.apiKey
+  private val apiBase = LlmConfig.apiBase
+  private val model = LlmConfig.model
+  private val apiUrl = LlmConfig.apiUrl
+  private val timeoutSeconds = LlmConfig.timeoutSeconds
 
   private val fieldSpecs: Seq[(String, String, String)] = Seq(
     ("risk_level", "风险等级", "product_risk_results.risk_level"),

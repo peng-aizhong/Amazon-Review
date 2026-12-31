@@ -21,16 +21,6 @@
       <div class="stat warn"><div class="v">{{ mixedPct }}</div><div class="k">混合社区占比</div></div>
     </div>
 
-    <!-- 核心发现 -->
-    <div class="panel finding">
-      <h3>核心发现：图太稀疏，Louvain 基本把两类节点拆开了</h3>
-      <ul>
-        <li>约 <strong>{{ deg1UserPct }}</strong> 的用户只评论过 <strong>1</strong> 个商品（度=1），用户侧几乎连不成网</li>
-        <li>41,958 个社区里 <strong>99.6%</strong> 是纯用户或纯商品，真正「用户围着商品」的混合社区只有 <strong>4</strong> 个</li>
-        <li>纯商品社区 21,088 个 / 商品 21,160 个 → <strong>几乎每个商品独占一个社区</strong>，说明商品之间缺少「共同评论者」桥梁</li>
-      </ul>
-    </div>
-
     <div class="row">
       <div class="panel">
         <h3>用户度分布（评论过几个商品）</h3>
@@ -68,7 +58,7 @@
 
     <!-- 混合社区 -->
     <div class="panel">
-      <h3>用户+商品混合社区（全部 {{ mixedComms.length }} 个）</h3>
+      <h3>用户+商品混合社区（共 {{ communities }} 个，展示规模前 {{ mixedComms.length }} 个）</h3>
       <table>
         <thead><tr>
           <th>社区</th><th>用户数</th><th>商品数</th><th>商品均分</th><th>低评分比例</th><th>解读</th>
@@ -180,13 +170,6 @@ const mixedPct = computed(() => {
   if (!total) return '-'
   return ((m * 100) / total).toFixed(2) + '%'
 })
-const deg1UserPct = computed(() => {
-  const row = userDeg.value.find(r => String(r.degree) === '1')
-  const total = userDeg.value.reduce((s, r) => s + Number(r.cnt), 0)
-  if (!row || !total) return '96%'
-  return ((Number(row.cnt) * 100) / total).toFixed(1) + '%'
-})
-
 function commType(c) {
   const u = Number(c.user_count), p = Number(c.product_count)
   if (u === 0) return '纯商品'
@@ -290,11 +273,6 @@ onMounted(reload)
 .stat .v { font-size: 22px; font-weight: 700; color: var(--text); }
 .stat .k { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
 .stat.warn .v { color: #d97706; }
-.finding {
-  border-left: 4px solid var(--brand);
-}
-.finding ul { margin: 8px 0 8px 18px; }
-.finding li { margin: 4px 0; }
 .high-text { color: #b91c1c; font-weight: 650; }
 .loading-box { text-align: center; padding: 28px 16px; }
 .loading-text { color: var(--text-2); margin-bottom: 12px; }

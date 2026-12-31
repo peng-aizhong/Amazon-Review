@@ -251,8 +251,8 @@ curl -X POST "http://localhost:8085/api/rag/ask" \
 
 ```bash
 export LLM_API_KEY=sk-xxx
-export LLM_API_BASE=https://api.deepseek.com/v1   # 默认
-export LLM_MODEL=deepseek-chat
+export LLM_API_BASE=https://api.xiaomimimo.com/v1   # 默认：小米 MiMo
+export LLM_MODEL=mimo-v2.6-flash
 ```
 
 ### 统一 review_id（跨模块关联基础）

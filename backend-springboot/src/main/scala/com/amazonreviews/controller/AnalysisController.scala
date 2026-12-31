@@ -453,15 +453,50 @@ class AnalysisController(hive: HiveService) {
 
   // ---------- 实验八 实时预警 ----------
   /** 告警对象可读名称：Amazon ASIN → 商品标题；Wikimedia 域名 → 中文来源名 */
+  private val wikiLanguages: Map[String, String] = Map(
+    "en" -> "英语", "az" -> "阿塞拜疆语", "tr" -> "土耳其语", "de" -> "德语", "fr" -> "法语",
+    "ru" -> "俄语", "es" -> "西班牙语", "ja" -> "日语", "zh" -> "中文", "it" -> "意大利语",
+    "pt" -> "葡萄牙语", "ar" -> "阿拉伯语", "fa" -> "波斯语", "pl" -> "波兰语", "nl" -> "荷兰语",
+    "uk" -> "乌克兰语", "vi" -> "越南语", "id" -> "印度尼西亚语", "ko" -> "韩语", "sv" -> "瑞典语",
+    "he" -> "希伯来语", "cs" -> "捷克语", "hu" -> "匈牙利语", "fi" -> "芬兰语", "ro" -> "罗马尼亚语",
+    "da" -> "丹麦语", "bg" -> "保加利亚语", "el" -> "希腊语", "sr" -> "塞尔维亚语", "th" -> "泰语",
+    "hi" -> "印地语", "bn" -> "孟加拉语", "ca" -> "加泰罗尼亚语", "hr" -> "克罗地亚语",
+    "sk" -> "斯洛伐克语", "sl" -> "斯洛文尼亚语", "et" -> "爱沙尼亚语", "eu" -> "巴斯克语",
+    "gl" -> "加利西亚语", "simple" -> "简单英语"
+  )
+  private val wikiProjects: Map[String, String] = Map(
+    "wikipedia" -> "维基百科", "wiktionary" -> "维基词典", "wikinews" -> "维基新闻",
+    "wikibooks" -> "维基教科书", "wikiquote" -> "维基语录", "wikisource" -> "维基文库",
+    "wikiversity" -> "维基学院", "wikivoyage" -> "维基导游", "wikimedia" -> "维基媒体",
+    "wikispecies" -> "维基物种"
+  )
+
+  /** 实时流告警对象（Wikimedia 域名）转换为自然名称，例如 en.wikipedia.org → 英语维基百科 */
+  private def wikiSiteName(domain0: String): String = {
+    val d = Option(domain0).getOrElse("").trim.toLowerCase.stripSuffix(".")
+    if (d.endsWith("wikidata.org")) "维基数据实时编辑流"
+    else if (d == "commons.wikimedia.org") "维基共享资源"
+    else if (d == "meta.wikimedia.org" || d == "meta.wikimedia.org") "维基媒体元维基"
+    else {
+      val parts = d.split("\\.")
+      val proj = if (parts.length >= 2) parts(parts.length - 2) else ""
+      val lang = if (parts.length >= 3) parts(parts.length - 3) else ""
+      wikiProjects.get(proj) match {
+        case Some(pn) if lang.nonEmpty =>
+          val ln = wikiLanguages.get(lang)
+          val label = ln.map(_ + pn).getOrElse(s"$pn（${lang}）")
+          if (lang == "www" || lang == "commons") pn else label
+        case Some(pn) => pn
+        case None =>
+          if (d == "wikimedia.org") "维基媒体实时编辑流" else s"维基媒体实时流（$d）"
+      }
+    }
+  }
+
   private def alertSourceName(asin: String): String = {
     if (asin == null || asin.isEmpty) ""
-    else if (asin.startsWith("WM_")) {
-      val domain = asin.stripPrefix("WM_").toLowerCase
-      if (domain.contains("wikidata")) "Wikidata 实时编辑流"
-      else if (domain.contains("commons")) "Wikimedia Commons 编辑流"
-      else if (domain.contains("wikipedia")) s"维基百科 · $domain"
-      else s"Wikimedia · $domain"
-    } else if (asin.startsWith("HN_")) "Hacker News 实时评论流"
+    else if (asin.startsWith("WM_")) wikiSiteName(asin.stripPrefix("WM_"))
+    else if (asin.startsWith("HN_")) "Hacker News 实时评论流"
     else {
       val t = hive.titleOf(asin)
       if (t != null && t.nonEmpty && t != asin) t else asin
@@ -614,6 +649,56 @@ class AnalysisController(hive: HiveService) {
         |WHERE prediction_type = 'future_forecast'
         |  AND wape_linear IS NOT NULL LIMIT 1""".stripMargin)
     ApiResponse.ok(m.headOption.map(rowJson).getOrElse("{}"))
+  }
+
+  @volatile private var trendClsCache: (String, Map[String, String]) = null
+
+  /** 趋势模型的常用分类指标：以“月评论量 >= 5 条”为高活跃月份，由预测值 >= 5 判别后计算 Accuracy/Precision/Recall/F1 */
+  @GetMapping(Array("/trend/classification"))
+  def trendClassification(): String = {
+    val bid = q("SELECT batch_id FROM product_trend_predictions WHERE prediction_type='historical_test' LIMIT 1")
+      .headOption.flatMap(_.get("batch_id")).getOrElse("")
+    val cached = trendClsCache
+    if (cached != null && cached._1 == bid && bid.nonEmpty) {
+      ApiResponse.ok(rowJson(cached._2))
+    } else {
+      val rows = q(
+        """SELECT COUNT(*) AS total,
+          |  SUM(CASE WHEN actual_review_count >= 5 THEN 1 ELSE 0 END) AS positives,
+          |  SUM(CASE WHEN actual_review_count >= 5 AND predicted_linear >= 5 THEN 1 ELSE 0 END) AS tp_lr,
+          |  SUM(CASE WHEN actual_review_count < 5 AND predicted_linear >= 5 THEN 1 ELSE 0 END) AS fp_lr,
+          |  SUM(CASE WHEN actual_review_count >= 5 AND predicted_linear < 5 THEN 1 ELSE 0 END) AS fn_lr,
+          |  SUM(CASE WHEN actual_review_count < 5 AND predicted_linear < 5 THEN 1 ELSE 0 END) AS tn_lr,
+          |  SUM(CASE WHEN actual_review_count >= 5 AND predicted_random_forest >= 5 THEN 1 ELSE 0 END) AS tp_rf,
+          |  SUM(CASE WHEN actual_review_count < 5 AND predicted_random_forest >= 5 THEN 1 ELSE 0 END) AS fp_rf,
+          |  SUM(CASE WHEN actual_review_count >= 5 AND predicted_random_forest < 5 THEN 1 ELSE 0 END) AS fn_rf,
+          |  SUM(CASE WHEN actual_review_count < 5 AND predicted_random_forest < 5 THEN 1 ELSE 0 END) AS tn_rf
+          |FROM product_trend_predictions WHERE prediction_type='historical_test'""".stripMargin)
+      val r = rows.headOption.getOrElse(Map.empty[String, String])
+      def d(k: String): Double = scala.util.Try(r.getOrElse(k, "0").toDouble).getOrElse(0.0)
+      def fmt(v: Double): String = f"$v%.4f"
+      def cls(prefix: String, tp: Double, fp: Double, fn: Double, tn: Double): Map[String, String] = {
+        val total = tp + fp + fn + tn
+        val precision = if (tp + fp > 0) tp / (tp + fp) else 0.0
+        val recall = if (tp + fn > 0) tp / (tp + fn) else 0.0
+        val f1 = if (precision + recall > 0) 2 * precision * recall / (precision + recall) else 0.0
+        val acc = if (total > 0) (tp + tn) / total else 0.0
+        Map(
+          s"cls_${prefix}_accuracy" -> fmt(acc),
+          s"cls_${prefix}_precision" -> fmt(precision),
+          s"cls_${prefix}_recall" -> fmt(recall),
+          s"cls_${prefix}_f1" -> fmt(f1)
+        )
+      }
+      val out = Map(
+        "cls_total" -> r.getOrElse("total", "0"),
+        "cls_positives" -> r.getOrElse("positives", "0"),
+        "cls_threshold" -> "5"
+      ) ++ cls("lr", d("tp_lr"), d("fp_lr"), d("fn_lr"), d("tn_lr")) ++
+        cls("rf", d("tp_rf"), d("fp_rf"), d("fn_rf"), d("tn_rf"))
+      if (bid.nonEmpty && r.nonEmpty) trendClsCache = (bid, out)
+      ApiResponse.ok(rowJson(out))
+    }
   }
 
   @GetMapping(Array("/trend/series"))

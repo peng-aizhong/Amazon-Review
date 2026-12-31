@@ -86,8 +86,9 @@ object FlinkJobSupervisor {
         "-cp", KafkaLibs,
         "org.apache.zookeeper.server.quorum.QuorumPeerMain",
         KafkaZkProps), "zookeeper_autostart.log"))
-      if (!waitPort(2181, 30000))
-        throw new IllegalStateException("Zookeeper 启动超时（2181）")
+      // Zookeeper 首次启动可能清理旧快照，约需 30~60 秒，放宽到 75 秒
+      if (!waitPort(2181, 75000))
+        throw new IllegalStateException("Zookeeper 启动超时（2181 端口 75 秒内未就绪），请稍后重试启动实时流")
     }
     val kafkaUp = portOpen(9092)
     if (!kafkaUp) {
@@ -97,8 +98,11 @@ object FlinkJobSupervisor {
         "-cp", KafkaLibs,
         "kafka.Kafka",
         KafkaServerProps), "kafka_autostart.log"))
-      if (!waitPort(9092, 30000))
-        throw new IllegalStateException("Kafka 启动超时（9092）")
+      if (!waitPort(9092, 60000)) {
+        // 首次启动失败一次时清理残留进程，给出可读提示，避免页面只显示 500
+        kafkaProc.foreach { p => if (p.isAlive) p.destroy() }
+        throw new IllegalStateException("Kafka 启动超时（9092 端口 60 秒内未就绪），请稍后重试启动实时流")
+      }
       // 创建 topic（3 分区，已存在则跳过）
       try {
         val t = spawn(Seq(
@@ -175,9 +179,28 @@ object FlinkJobSupervisor {
     s"FlinkAlertJob 已自动启动（pid=${p.pid()}，日志 ${log.getAbsolutePath}）"
   }
 
-  /** 停止由本管理器拉起的 Flink 进程。 */
+  /** 停止由本管理器拉起的 Flink 进程，并清理上次后端被强杀时遗留的 Flink 进程，避免多个消费者争抢 Kafka 分区。 */
   def stopFlink(): Unit = synchronized {
     proc.foreach { p => if (p.isAlive) p.destroy() }
     proc = None
+    val stale = scala.collection.mutable.ArrayBuffer.empty[ProcessHandle]
+    try {
+      val it = ProcessHandle.allProcesses().iterator()
+      val self = ProcessHandle.current().pid()
+      while (it.hasNext) {
+        val ph = it.next()
+        if (ph.pid() != self && ph.isAlive) {
+          val cmd = ph.info().commandLine()
+          if (cmd.isPresent && cmd.get().contains("FlinkAlertJob")) {
+            stale += ph
+            ph.destroy()
+          }
+        }
+      }
+    } catch { case _: Throwable => }
+    if (stale.nonEmpty) {
+      try Thread.sleep(1000) catch { case _: InterruptedException => Thread.currentThread().interrupt() }
+      stale.foreach { ph => if (ph.isAlive) ph.destroyForcibly() }
+    }
   }
 }

@@ -5,6 +5,7 @@ import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.charset.StandardCharsets
 import java.time.{Duration, Instant}
 
+import com.amazonreviews.config.LlmConfig
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
 
@@ -21,10 +22,10 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
   private val mapper = new ObjectMapper()
   val retriever = new HybridRetriever()
 
-  private val apiKey = sys.env.getOrElse("LLM_API_KEY", "").trim
-  private val apiBase = sys.env.getOrElse("LLM_API_BASE", "https://api.deepseek.com/v1").replaceAll("/+$", "")
-  private val model = sys.env.getOrElse("LLM_MODEL", "deepseek-chat").trim
-  private val apiUrl = sys.env.getOrElse("LLM_API_URL", s"$apiBase/chat/completions")
+  private val apiKey = LlmConfig.apiKey
+  private val apiBase = LlmConfig.apiBase
+  private val model = LlmConfig.model
+  private val apiUrl = LlmConfig.apiUrl
 
   // ---------- 意图识别 ----------
   case class Intent(
@@ -60,6 +61,9 @@ class RagService(hive: com.amazonreviews.service.HiveService) {
 
   def searchProducts(q: String, limit: Int): Seq[Map[String, String]] =
     hive.searchProducts(q, limit)
+
+  def featuredProducts(limit: Int): Seq[Map[String, String]] =
+    hive.featuredProducts(limit)
 
   // ---------- 主入口 ----------
   def ask(question: String, topK: Int = 8, sessionId: String = "",

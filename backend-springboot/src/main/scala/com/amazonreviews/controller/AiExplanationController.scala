@@ -1,5 +1,6 @@
 package com.amazonreviews.controller
 
+import com.amazonreviews.config.AiHistoryStore
 import com.amazonreviews.entity.ApiResponse
 import com.amazonreviews.service.ProductRagService
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -21,6 +22,10 @@ class AiExplanationController(service: ProductRagService) {
     ))
   }
 
+  /** 上一次商品风险 AI 解释（含商品 ASIN 与完整结果） */
+  @GetMapping(Array("/product-risk/last"))
+  def last(): String = ApiResponse.ok(AiHistoryStore.load("risk_explain_last.json").getOrElse("null"))
+
   @PostMapping(Array("/product-risk/explain"))
   def explain(@RequestBody body: String): String = {
     try {
@@ -28,7 +33,12 @@ class AiExplanationController(service: ProductRagService) {
       val asin = request.path("asin").asText("")
       val question = request.path("question").asText("")
       val result = service.explain(asin, question)
-      ApiResponse.ok(mapper.writeValueAsString(result))
+      val out = mapper.writeValueAsString(result)
+      val saved = mapper.createObjectNode()
+      saved.put("asin", asin)
+      saved.set[com.fasterxml.jackson.databind.JsonNode]("result", result)
+      AiHistoryStore.save("risk_explain_last.json", mapper.writeValueAsString(saved))
+      ApiResponse.ok(out)
     } catch {
       case e: Throwable =>
         ApiResponse.err(400, Option(e.getMessage).getOrElse(e.getClass.getSimpleName))

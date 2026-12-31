@@ -47,6 +47,11 @@ object LiveStreamProducer {
     worker = t
     LiveStreamStatus.running = true
     LiveStreamStatus.startedAt = System.currentTimeMillis()
+    LiveStreamStatus.polled = 0L
+    LiveStreamStatus.sent = 0L
+    LiveStreamStatus.lastItemId = 0L
+    LiveStreamStatus.polls = 0L
+    LiveStreamStatus.lastEventAt = 0L
     LiveStreamStatus.lastError = ""
     t.start()
     LiveStreamStatus.toJson

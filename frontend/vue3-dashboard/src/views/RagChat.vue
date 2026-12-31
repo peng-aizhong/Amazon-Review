@@ -9,6 +9,18 @@
         <span v-for="(ex, i) in examples" :key="i" class="chip" @click="question = ex">{{ ex }}</span>
       </div>
 
+      <div v-if="featured.length" class="featured-box">
+        <div class="featured-label dim">证据充足商品（点击可快速设为当前商品）</div>
+        <div class="featured-list">
+          <button v-for="p in featured" :key="p.parent_asin" class="feat-item"
+                  :class="{ active: context.asin === p.parent_asin }"
+                  :title="p.product_title" @click="selectProduct({ parent_asin: p.parent_asin, product_title: p.product_title })">
+            <span class="feat-tag" :class="p.group === '耳机' ? 'low' : 'medium'">{{ p.group }}</span>
+            <span class="feat-name">{{ p.product_title }}</span>
+            <span class="feat-count">{{ p.review_count }} 条</span>
+          </button>
+        </div>
+      </div>
       <div class="search-row">
         <input v-model="prodQuery" class="ask-input" placeholder="不记得商品编号？输入商品名搜索（如：weather radio / 蓝牙耳机）"
                @input="debouncedSearch" />
@@ -17,6 +29,7 @@
       <div class="prod-list" v-if="prodResults.length">
         <div v-for="p in prodResults" :key="p.parent_asin" class="prod-item" @click="selectProduct(p)">
           <span class="mono">{{ p.parent_asin }}</span> {{ p.product_title }}
+          <span v-if="p.review_count" class="dim small">· {{ p.review_count }} 条评论</span>
         </div>
       </div>
       <div class="ctx-chip" v-if="context.asin">
@@ -34,7 +47,7 @@
       <div class="status-line dim" v-if="status">
         知识库：商品 {{ status.index_counts.products }} · 评论 {{ status.index_counts.reviews }} ·
         分析 {{ status.index_counts.analysis }} ｜ 向量：{{ status.embedding_model }} ｜
-        LLM：{{ status.llm_configured === 'true' ? '已配置' : '未配置（抽取式回答）' }}
+        LLM：{{ (status.llm_configured === true || status.llm_configured === 'true') ? '已配置（外部大模型）' : '未配置（抽取式回答）' }}
       </div>
       <p class="err" v-if="error">{{ error }}</p>
     </div>
@@ -46,6 +59,7 @@
             {{ result.mode === 'external_llm' ? '外部大模型' : '证据抽取式' }}
           </span>
           <span class="dim small">意图：{{ intentText(result.intent) }} ｜ 检索：{{ result.retrieval }}</span>
+          <span class="dim small" v-if="restored">· 已恢复上次结果</span>
         </h3>
         <div class="answer">{{ result.answer }}</div>
         <p class="dim small">{{ result.limitation }}</p>
@@ -108,6 +122,7 @@ const error = ref('')
 const result = ref(null)
 const status = ref(null)
 const imgFailed = ref({})
+const restored = ref(false)
 
 // 多轮会话：记住上文商品，"这款商品"自动指代
 const sessionId = 's-' + Math.random().toString(36).slice(2, 10)
@@ -116,6 +131,7 @@ const context = ref({ asin: '', title: '' })
 // 商品搜索点选（用户记不住 ASIN）
 const prodQuery = ref('')
 const prodResults = ref([])
+const featured = ref([])
 let searchTimer = null
 
 const examples = [
@@ -165,6 +181,7 @@ async function ask() {
       session_id: sessionId,
       context_asin: context.value.asin
     })
+    restored.value = false
     // 回答后自动记住商品，下一轮"这款/它"直接沿用
     if (result.value.context_asin) {
       context.value = {
@@ -181,6 +198,22 @@ async function ask() {
 
 onMounted(async () => {
   try { status.value = await api.ragStatus() } catch (e) { /* 状态非关键 */ }
+  try { featured.value = await api.ragFeatured(8) } catch (e) { featured.value = [] }
+  // 恢复上次问答结果，下次打开页面无需重新提问即可看到
+  try {
+    const last = await api.ragLast()
+    if (last && last.answer) {
+      result.value = last
+      restored.value = true
+      question.value = last.question || ''
+      if (last.context_asin) {
+        context.value = {
+          asin: last.context_asin,
+          title: last.context_title || last.located_by || ''
+        }
+      }
+    }
+  } catch (e) { /* 首次使用没有历史记录 */ }
 })
 </script>
 
@@ -197,6 +230,17 @@ onMounted(async () => {
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .chip { padding: 4px 10px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; font-size: 12px; cursor: pointer; color: #57606a; }
 .chip:hover { background: #f6f8fa; }
+.featured-box { margin: 8px 0 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; }
+.featured-label { font-size: 12px; margin-bottom: 7px; }
+.featured-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.feat-item { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid var(--border, #d0d7de); border-radius: 8px; background: #fff; cursor: pointer; text-align: left; font-size: 12px; color: var(--text, #1f2937); min-width: 0; }
+.feat-item:hover { border-color: #93c5fd; background: #f0f7ff; }
+.feat-item.active { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.12); }
+.feat-tag { flex: none; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #e0f2fe; color: #0369a1; }
+.feat-tag.low { background: #dcfce7; color: #166534; }
+.feat-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feat-count { flex: none; color: #64748b; font-size: 11px; }
+@media (max-width: 900px) { .featured-list { grid-template-columns: 1fr; } }
 .status-line { margin-top: 8px; font-size: 12px; }
 .answer { white-space: pre-wrap; line-height: 1.8; font-size: 14px; background: #f6f8fa; border-radius: 8px; padding: 14px 16px; margin: 8px 0; }
 .prod-card { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border, #d0d7de); }

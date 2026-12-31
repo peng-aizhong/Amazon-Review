@@ -53,6 +53,7 @@
         <span class="tag" :class="aiResult?.mode === 'external_llm' ? 'low' : 'medium'">
           {{ aiResult ? (aiResult.mode === 'external_llm' ? '外部大模型' : '证据摘要降级') : '等待生成' }}
         </span>
+        <span class="tag medium" v-if="restoredAi">已恢复上次结果</span>
       </h3>
       <div class="loading-line" v-if="explaining">正在结合风险指标和原始评论生成解释，请稍候…</div>
       <p class="err" v-if="explainError">{{ explainError }}</p>
@@ -103,6 +104,7 @@ const aiPanelRef = ref(null)
 const selectedProduct = ref(null)
 const aiResult = ref(null)
 const explaining = ref(false)
+const restoredAi = ref(false)
 const explainError = ref('')
 const fmt = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(3) : v }
 const arr = (d) => Array.isArray(d) ? d : []
@@ -112,6 +114,7 @@ async function load() { items.value = arr(await api.riskList(level.value, keywor
 async function startExplain(row) {
   selectedProduct.value = row
   aiResult.value = null
+  restoredAi.value = false
   explainError.value = ''
   explaining.value = true
   await nextTick()
@@ -130,7 +133,7 @@ async function startExplain(row) {
 function short(t) { return t && t.length > 22 ? t.slice(0, 22) + '…' : (t || '') }
 
 onMounted(async () => {
-  load()
+  await load()
   const [dist, top] = await Promise.all([api.riskDist(), api.riskTop()])
   await nextTick()
   const distArr = arr(dist); const topArr = arr(top)
@@ -171,6 +174,17 @@ onMounted(async () => {
       }
     })
   }
+
+  // 恢复上次商品风险 AI 解释
+  try {
+    const last = await api.explainProductRiskLast()
+    if (last && last.result) {
+      const row = items.value.find(r => r.parent_asin === last.asin)
+      selectedProduct.value = row || { parent_asin: last.asin, product_title: '商品 ' + last.asin }
+      aiResult.value = last.result
+      restoredAi.value = true
+    }
+  } catch (e) { /* 首次使用没有历史记录 */ }
 })
 </script>
 
